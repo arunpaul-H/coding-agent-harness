@@ -70,17 +70,19 @@ function refusals(gates, head) {
 /** The skips CI declares, as the --allow-skip value: { docs: 1, x: 2 } -> `docs=1,x=2`. */
 const allowSkipArg = (allowSkip) => Object.keys(allowSkip || {}).sort().map((g) => g + '=' + allowSkip[g]).join(',');
 
-/** The close-phase line for a CI verdict. `absent` is NOT on it: close-phase.js has no such flag,
-    and an unknown flag would be read as the track id. */
+/** The close-phase line for a CI verdict: CI's declared skips, and its declared-absent gates as
+    `--absent`, which close-phase.js takes as a value flag (so the list is never read as the id). */
 function closeLine(ci) {
   const skips = allowSkipArg(ci && ci.allowSkip);
-  return 'node scripts/harness/close-phase.js <track-id>' + (skips ? ' --allow-skip ' + skips : '') + ' [--phase N] [--archive]';
+  const absent = ((ci && ci.absent) || []).slice().sort();
+  return 'node scripts/harness/close-phase.js <track-id>' + (skips ? ' --allow-skip ' + skips : '')
+    + (absent.length ? ' --absent ' + absent.join(',') : '') + ' [--phase N] [--archive]';
 }
 
-/** What to say about `ci.absent`, or ''. Named, never passed: see closeLine. */
+/** What to say about `ci.absent`, or ''. It is on the close line; this says why it is there. */
 function absentNote(ci) {
   const a = (ci && ci.absent) || [];
-  return a.length ? 'ci.absent names ' + a.join(', ') + ': this close-phase has no flag for it, so nothing was passed on.' : '';
+  return a.length ? 'ci.absent names ' + a.join(', ') + ': CI lacks their whole dependency, so the close line declares them absent.' : '';
 }
 
 /** The branches a push must not come from: the source branch, or every name it could be when it
@@ -166,7 +168,8 @@ function selfTest() {
   eq('the close line carries CI\'s skips, sorted', closeLine({ allowSkip: { mods: 1, docs: 2 } }),
     'node scripts/harness/close-phase.js <track-id> --allow-skip docs=2,mods=1 [--phase N] [--archive]');
   eq('no skips, no flag', closeLine({ allowSkip: {} }), 'node scripts/harness/close-phase.js <track-id> [--phase N] [--archive]');
-  eq('absent is never on the close line', /absent/.test(closeLine({ allowSkip: {}, absent: ['x'] })), false);
+  eq('absent rides on the close line', / --absent x,y /.test(closeLine({ allowSkip: {}, absent: ['y', 'x'] })), true);
+  eq('...and is left off when empty', /absent/.test(closeLine({ allowSkip: {}, absent: [] })), false);
   eq('absent is named when set', /names parity/.test(absentNote({ absent: ['parity'] })), true);
   eq('...and silent when empty', absentNote({ absent: [] }), '');
   eq('a push from the stated source branch is refused', /source branch/.test(pushRefusal('trunk', 'trunk', 'main')), true);

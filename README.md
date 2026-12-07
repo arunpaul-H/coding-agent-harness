@@ -51,6 +51,14 @@ node bin/harness.js doctor      # every piece: OK / MISSING / DRIFTED, each with
 
 No `npm install`: there is nothing to install.
 
+## Not a developer? Start here
+
+You tell an AI what to build; the harness checks its work. Open your project in Claude Code, ask
+it to copy this harness in (it shows you the file list first), then type `/guide`. It walks you
+through the rest in plain English: what green, red and skipped mean, and how to turn a goal into
+a request that can be checked. Green means every check ran and none failed or went missing; it
+does not mean the idea is good or the product is secure.
+
 ## How a session runs with it
 
 ```mermaid
@@ -105,7 +113,8 @@ rules run as gates in CI and as opt-in git hooks.
   fetches CI's gate result for HEAD so a phase can close on it.
 - **Tests that expire.** A temporary test or a skip carries `@expires YYYY-MM-DD <why>`. The
   `test-expiry` gate reds on an expired marker, a malformed one or an undated skip, and deleting
-  the expired test never shrinks its total. Removal goes through the reviewed `gates:` commit.
+  the expired test never shrinks its total. Removal goes through `--accept --lower test=<why>`
+  in a reviewed `gates:` commit.
 - **Proofs that cannot pass vacuously.** A recorded finding keeps its proof command;
   `findings-check.js` re-runs it and calls out a proof that would pass on an empty run.
 - **Red before green.** The `implement` agent shows the failing check before the fix, names the
@@ -234,8 +243,7 @@ baseline starts empty.
    folder each.
 
 Full walk-through, including how to confirm the hooks fire:
-[docs/methods/11](docs/methods/11-adopting-this-in-your-repo.md). Not a developer? Open the repo
-in Claude Code and type `/guide`: it walks you through in plain English.
+[docs/methods/11](docs/methods/11-adopting-this-in-your-repo.md).
 
 ## Your stack
 

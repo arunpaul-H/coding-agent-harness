@@ -61,7 +61,8 @@ test('accepts the v1 header', ...)
 - A marker due within 14 days warns. `--list` shows every dated test and its days left.
 - Three fixed checks, so deleting an expired test never shrinks the gate's total.
 - The way out of red is the sanctioned one: delete the test or re-date it with a new reason, and
-  re-baseline in a `gates:` commit that a reviewer sees.
+  re-baseline with `gates.js --accept --lower test=<why>` in a `gates:` commit a reviewer sees.
+  A plain `--accept` refuses a lower total, so the drop is always named.
 
 ## Why a mechanism and not a rule
 

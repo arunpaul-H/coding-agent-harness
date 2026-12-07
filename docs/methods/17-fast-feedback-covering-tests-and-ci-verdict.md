@@ -96,8 +96,8 @@ It prints the `close-phase.js` line to run next, with `ci.allowSkip` as its `--a
 - **The test glob has three wildcards** (`*`, `?`, `**/`), not braces or classes.
 - **`ci.allowSkip` is a copy** of what the workflow declares. Nothing compares the two, so a change
   to one is a change to both.
-- **`ci.absent` is reserved.** `close-phase.js` has no flag for it, so the script names it and
-  passes nothing on.
+- **`ci.absent` is a copy too.** It rides on the close line as `--absent`, and nothing checks
+  that the runner really lacks those gates' dependency.
 - **It needs a pushed commit and a finished run.** A fetched verdict is only as fresh as CI; `--wait`
   costs the run's duration, billed to the runner.
 - **A verdict is not a review.** A green run says the gates passed, not that the change is right.

@@ -284,6 +284,9 @@ function buildConfig(d) {
   if (d.test) gates.push({ name: 'test', command: d.test.command, adapter: d.test.adapter });
   if (d.lint) gates.push({ name: 'lint', command: d.lint.command, adapter: d.lint.adapter, optional: true });
   gates.push(
+    // Temporary and skipped tests carry an expiry date; three fixed checks, so it never needs a
+    // test command of its own and a repo with no tests yet passes it.
+    { name: 'test-expiry', command: 'node scripts/harness/test-expiry.js' },
     { name: 'docs', command: 'node scripts/harness/guards/docs-lint.cjs' },
     { name: 'context', command: 'node scripts/harness/measure-context.js --check' },
     { name: 'hygiene', command: 'node scripts/harness/guards/commit-hygiene.cjs --report' },
@@ -1850,7 +1853,7 @@ function selfTest() {
     const dBare = detect(bare);
     eq('detect: the directory names a repo with no package.json', dBare.name, 'bare-repo');
     eq('detect: NO test command is invented', dBare.test, null);
-    eq('detect: so the generated config has no test gate', buildConfig(dBare).gates.map((x) => x.name), ['docs', 'context', 'hygiene', 'skills', 'tools']);
+    eq('detect: so the generated config has no test gate', buildConfig(dBare).gates.map((x) => x.name), ['test-expiry', 'docs', 'context', 'hygiene', 'skills', 'tools']);
     eq('detect: docs defaults to docs/', dBare.docsRoot, 'docs');
 
     const t = path.join(tmp, 'target');

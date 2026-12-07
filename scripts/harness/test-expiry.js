@@ -27,7 +27,8 @@
    count, so it is a heuristic and its limits are in docs/methods/22.
 
    Removing an expired test is the sanctioned path, not a workaround: delete it, then re-baseline
-   in its own commit with `gates.js --accept` (a `gates:` subject), so the drop is reviewed.
+   with `gates.js --accept --lower test=<why>` in its own `gates:` commit, so the drop is named,
+   explained and reviewed (a plain --accept refuses a lower total).
 
    Usage: node scripts/harness/test-expiry.js [--list] [--today YYYY-MM-DD] [--self-test]
    Zero-dep, Node built-ins only. Last stdout line: GATE test-expiry pass=<n> fail=<n> skipped=0 */
@@ -183,7 +184,7 @@ function main(argv) {
   }
   const show = (f) => '  ' + f.at + (f.date ? '  ' + f.date : '') + '  ' + f.why;
   const by = (k) => findings.filter((f) => f.kind === k);
-  for (const [k, title] of [['expired', 'EXPIRED: delete the test (then `gates.js --accept` in a `gates:` commit), or re-date it with a reason'],
+  for (const [k, title] of [['expired', 'EXPIRED: delete the test (then `gates.js --accept --lower test=<why>` in a `gates:` commit), or re-date it with a reason'],
     ['malformed', 'MALFORMED marker: `@expires YYYY-MM-DD <why this test exists>`'],
     ['undated-skip', 'UNDATED SKIP: give it `@expires YYYY-MM-DD <why>` within ' + LOOKBACK + ' lines above, or make it conditional'],
     ['soon', 'expires within ' + WARN_DAYS + ' days (warning)']]) {

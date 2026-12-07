@@ -18,8 +18,8 @@ Two longer-lived records sit beside it: what was decided, and what is still owed
 
 - **Two docs, two answers.** A plan from last month and a research file from this week
   disagree. An agent picks the one it read first and builds on a decision that was reversed.
-- **A decision with no "instead of".** "Use a shared database" is recorded; that it replaced
-  "a database per tenant", and why, is not. The next reviewer re-opens it.
+- **A decision with no "instead of".** "Exports run nightly" is recorded; that it replaced
+  "export on request", and why, is not. The next reviewer re-opens it.
 - **Owed work in chat.** "We still need to rotate that key" was said in a session that ended.
 - **A ledger renumbered.** Items moved, ids shifted, and three docs now cite the wrong row.
 - **A spawned agent editing the ledger.** Two lanes each marked the same row; the merge kept one.
@@ -32,7 +32,7 @@ Two longer-lived records sit beside it: what was decided, and what is still owed
 
 | # | Ruling | Supersedes | Source |
 |---|---|---|---|
-| D-12 | one shared database, isolation by row policy | D-4 (database per tenant) | research/2026-10-05-isolation.md |
+| D-12 | exports run nightly from a queue, never inside a request | D-4 (export on request) | research/2027-01-14-export-load.md |
 
 - Three sections: **Adopted**, **Contested** (the old ruling stays in force until settled) and
   **Owed** (decided in principle, waiting on someone).

@@ -87,9 +87,8 @@ test('a green run: the artifact is written as it came, and the close line carrie
   assert.deepStrictEqual(r.written, verdict());
   assert.match(r.out, /wrote scripts\/harness\/gates\.json — CI run 11 at a1a1a1a1, node v20\.1\.0, conclusion: success/);
   assert.match(r.out, /\n {2}test pass=3 fail=0 skipped=0/);
-  assert.match(r.out, /close-phase\.js <track-id> --allow-skip docs=1,mods=1 \[--phase N\] \[--archive\]/);
-  // This harness's close-phase has no --absent: it is named, never passed.
-  assert.doesNotMatch(r.out, /close-phase\.js[^\n]*--absent/);
+  // CI's declared-absent gates ride on the close line as close-phase's own --absent value flag.
+  assert.match(r.out, /close-phase\.js <track-id> --allow-skip docs=1,mods=1 --absent parity \[--phase N\] \[--archive\]/);
   assert.match(r.out, /ci\.absent names parity/);
   assert.ok(has(m.calls, 'gh', 'run', 'download', '11', '-n', 'gates-json'), JSON.stringify(m.calls));
   assert.ok(has(m.calls, 'gh', 'run', 'list', '--workflow', 'CI', '--commit', HEAD));

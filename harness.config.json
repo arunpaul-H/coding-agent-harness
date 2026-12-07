@@ -321,8 +321,8 @@
       "allowSkip  the skips the workflow passes to the gate runner beyond what the config and the",
       "           baseline already imply: RUNNER_SKIPS in ci.yml. KEEP THE TWO EQUAL, nothing compares",
       "           them. Printed as the --allow-skip of the close line.",
-      "absent     gates whose whole dependency the runner lacks. None here, and the close-phase of",
-      "           this harness has no flag for it."
+      "absent     gates whose whole dependency the runner lacks. None here. Printed as the",
+      "           --absent of the close line."
     ],
     "workflow": "CI",
     "artifact": "gates-json-node*",
