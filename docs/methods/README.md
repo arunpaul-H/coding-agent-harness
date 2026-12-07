@@ -33,6 +33,7 @@ order: the failure, the mechanism, why a mechanism and not a rule, the cost and 
 | Why one config file, why a copy and not a dependency | [14-the-config-seam-and-the-installer](14-the-config-seam-and-the-installer.md) |
 | Running under another coding agent, adding a tool, or what enforces a rule under one | [15-many-tools-one-policy](15-many-tools-one-policy.md) |
 | What an agent actually did; turning the call ledger on, verifying or pruning it | [16-the-agent-call-ledger](16-the-agent-call-ledger.md) |
+| A machine too small for the full suite; running only the tests a diff touches; closing a phase on CI's verdict | [17-fast-feedback-covering-tests-and-ci-verdict](17-fast-feedback-covering-tests-and-ci-verdict.md) |
 | Running several agents at once: rounds, lanes, one PR | [18-parallel-rounds-and-lanes](18-parallel-rounds-and-lanes.md) |
 | How many agents and which model; a fan-out that found nothing | [19-the-token-budget-of-a-round](19-the-token-budget-of-a-round.md) |
 | Before a push: review, pre-push checks, CI cadence, done means used | [20-review-before-ci-and-the-ci-budget](20-review-before-ci-and-the-ci-budget.md) |

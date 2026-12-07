@@ -280,5 +280,44 @@
       "WITHOUT THIS SECTION no ledger is kept, and a repo that never asked for one loads as before."
     ],
     "enabled": false
+  },
+
+  "coveringTests": {
+    "_readme": [
+      "THE COVERING-TEST SELECTOR (scripts/harness/covering-tests.js): the tests a diff touches, so a",
+      "small machine runs those and CI runs the rest.",
+      "testGlob    where a test lives. `*` and `?` stay inside one path segment, `**/` crosses them.",
+      "            The prefix before the first wildcard is the tree searched for tests that name a",
+      "            changed file.",
+      "pins        tests listed on every run whatever changed. None here: this repo has no check",
+      "            that names no module.",
+      "migrations  null: this repo has no migrations, so the table rule is off. { dir, tablePattern }",
+      "            turns it on.",
+      "WITHOUT THIS SECTION the generic rules run over tests/**/*.test.js with no pin. The selector",
+      "refuses, with nothing on stdout, rather than print an empty list."
+    ],
+    "testGlob": "tests/**/*.test.js",
+    "pins": [],
+    "migrations": null
+  },
+
+  "ci": {
+    "_readme": [
+      "THE CI VERDICT FETCHER (scripts/harness/ci-verdict.js): brings CI's gates.json for HEAD home,",
+      "so a phase closes without the full suite on a small machine.",
+      "workflow   the CI workflow's name, as .github/workflows/ci.yml states it.",
+      "artifact   the artifact that holds gates.json. The workflow uploads one per Node leg, named",
+      "           gates-json-node<version>, so this is a pattern: every leg is fetched, every leg",
+      "           must describe HEAD.",
+      "allowSkip  the skips the workflow passes to the gate runner beyond what the config and the",
+      "           baseline already imply: RUNNER_SKIPS in ci.yml. KEEP THE TWO EQUAL, nothing compares",
+      "           them. Printed as the --allow-skip of the close line.",
+      "absent     gates whose whole dependency the runner lacks. None here, and the close-phase of",
+      "           this harness has no flag for it."
+    ],
+    "workflow": "CI",
+    "artifact": "gates-json-node*",
+    "allowSkip": { "docs": 1, "mods": 1 },
+    "absent": []
   }
 }

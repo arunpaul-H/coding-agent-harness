@@ -133,6 +133,15 @@ const DEFAULTS = {
   // reads. dir: null means `<git common dir>/agent-ledger`; a string is resolved against the
   // checkout and may be absolute. HARNESS_LEDGER_DIR overrides both.
   ledger: { enabled: false, dir: null },
+  // The covering-test selector (covering-tests.js). testGlob is where a test lives, `*`, `?` and
+  // `**/` only; pins are tests ALWAYS in the list; migrations null switches the table rule off.
+  // Nothing here is a product name: a repo that sets none of it still gets the generic rules.
+  coveringTests: { testGlob: 'tests/**/*.test.js', pins: [], migrations: null },
+  // The CI verdict fetcher (ci-verdict.js). `artifact` may hold `*`, for a matrix that uploads one
+  // gates.json per leg. allowSkip is { gate: count }, the skips CI declares; absent is a list of
+  // gate names whose whole dependency a runner lacks. Both empty: CI tolerates nothing it did not
+  // name.
+  ci: { workflow: 'CI', artifact: 'gates-json', allowSkip: {}, absent: [] },
 };
 
 /* The run modes, most to least autonomous: the keys of MODES in mode.js. Spelled here because
@@ -154,12 +163,15 @@ const routingDoc = (cfg) => String(cfg.project.docsRoot).replace(/\\/g, '/').rep
 // its default instead of your setting. `_readme` is a key, not a comment, because
 // JSON has no comments and the explanations have to live somewhere.
 const TOP_LEVEL = ['$schema', '_readme', 'project', 'gates', 'artifacts', 'env',
-  'commitHygiene', 'docs', 'context', 'tools', 'mode', 'worktrees', 'stop', 'ledger'];
+  'commitHygiene', 'docs', 'context', 'tools', 'mode', 'worktrees', 'stop', 'ledger', 'coveringTests', 'ci'];
 const STOP_KEYS = ['_readme', 'block'];
 const LEDGER_KEYS = ['_readme', 'enabled', 'dir'];
 const TOOLS_KEYS = ['_readme', 'enabled'];
 const MODE_KEYS = ['_readme', 'default'];
 const WORKTREES_KEYS = ['_readme', 'root', 'branchPrefix', 'carry', 'setup'];
+const COVERING_KEYS = ['_readme', 'testGlob', 'pins', 'migrations'];
+const MIGRATIONS_KEYS = ['_readme', 'dir', 'tablePattern'];
+const CI_KEYS = ['_readme', 'workflow', 'artifact', 'allowSkip', 'absent'];
 const GATE_KEYS = ['_readme', 'name', 'command', 'adapter', 'optional', 'gateLine'];
 
 /* ---------- deep merge ----------
@@ -393,8 +405,58 @@ function validate(cfg) {
     const ld = cfg.ledger.dir;
     if (ld !== null && !isStr(ld)) errs.push('ledger.dir must be a directory path, or null for the git common dir (got ' + JSON.stringify(ld) + ')');
   }
+  validateCovering(cfg.coveringTests, errs);
+  validateCi(cfg.ci, errs);
 
   return errs;
+}
+
+/* A repo-relative path or glob: forward slashes, inside the checkout. Spelled out because both
+   sections below are read against the repo root and handed to git as a pathspec, where a path
+   that climbs out names a file no commit can change. */
+const insideRepo = (p) => isStr(p) && !/^([A-Za-z]:|\/)/.test(p) && !p.includes('\\') && !p.split('/').includes('..');
+
+function validateCovering(c, errs) {
+  if (!isPlain(c)) { errs.push('`coveringTests` must be an object { testGlob, pins, migrations } — omit the key for the defaults'); return; }
+  // Closed like `tools`: `pin` would otherwise leave no test pinned while the file reads as if one were.
+  for (const k of Object.keys(c)) {
+    if (!COVERING_KEYS.includes(k)) errs.push('coveringTests: unknown key `' + k + '` (allowed: ' + COVERING_KEYS.join(', ') + ')');
+  }
+  if (!insideRepo(c.testGlob)) errs.push('coveringTests.testGlob must be a repo-relative glob with forward slashes and no `..` (got ' + JSON.stringify(c.testGlob) + ')');
+  if (!Array.isArray(c.pins)) errs.push('coveringTests.pins must be an array of repo-relative test paths, or [] for none');
+  else c.pins.forEach((p, i) => { if (!insideRepo(p)) errs.push('coveringTests.pins[' + i + '] must be a repo-relative path with forward slashes and no `..` (got ' + JSON.stringify(p) + ')'); });
+  const m = c.migrations;
+  if (m === null) return;
+  if (!isPlain(m)) { errs.push('coveringTests.migrations must be { dir, tablePattern }, or null to switch the table rule off'); return; }
+  for (const k of Object.keys(m)) {
+    if (!MIGRATIONS_KEYS.includes(k)) errs.push('coveringTests.migrations: unknown key `' + k + '` (allowed: ' + MIGRATIONS_KEYS.join(', ') + ')');
+  }
+  if (!insideRepo(m.dir)) errs.push('coveringTests.migrations.dir must be a repo-relative directory with forward slashes and no `..` (got ' + JSON.stringify(m.dir) + ')');
+  if (!isStr(m.tablePattern)) { errs.push('coveringTests.migrations.tablePattern must be a regular expression source with one capture group'); return; }
+  // The pattern is compiled HERE so a typo is a stop at the seam, not a refusal on the first
+  // migration someone changes. An alternation with an empty branch reports the group count.
+  let groups = 0;
+  try { groups = new RegExp(m.tablePattern + '|').exec('').length - 1; }
+  catch (e) { errs.push('coveringTests.migrations.tablePattern does not compile: ' + e.message); return; }
+  if (groups < 1) errs.push('coveringTests.migrations.tablePattern needs a capture group: group 1 is the table name');
+}
+
+function validateCi(c, errs) {
+  if (!isPlain(c)) { errs.push('`ci` must be an object { workflow, artifact, allowSkip, absent } — omit the key for the defaults'); return; }
+  for (const k of Object.keys(c)) {
+    if (!CI_KEYS.includes(k)) errs.push('ci: unknown key `' + k + '` (allowed: ' + CI_KEYS.join(', ') + ')');
+  }
+  if (!isStr(c.workflow)) errs.push('ci.workflow must be the name or file of the CI workflow');
+  if (!isStr(c.artifact)) errs.push('ci.artifact must be the name of the artifact that holds gates.json (`*` matches several)');
+  // A skip count is a number someone decided on, so it is checked as one: a string "1" or a 0
+  // would read as a tolerance and tolerate nothing, or as nothing and tolerate it.
+  if (!isPlain(c.allowSkip)) errs.push('ci.allowSkip must be an object { <gate>: <count> }, or {} for none');
+  else for (const g of Object.keys(c.allowSkip)) {
+    if (!/^[a-z][a-z0-9-]*$/.test(g)) errs.push('ci.allowSkip: `' + g + '` is not a gate name (kebab-case)');
+    else if (!isPosInt(c.allowSkip[g])) errs.push('ci.allowSkip.' + g + ' must be a positive integer (got ' + JSON.stringify(c.allowSkip[g]) + ')');
+  }
+  if (!Array.isArray(c.absent)) errs.push('ci.absent must be an array of gate names, or [] for none');
+  else c.absent.forEach((g, i) => { if (!isStr(g) || !/^[a-z][a-z0-9-]*$/.test(g)) errs.push('ci.absent[' + i + '] must be a gate name (kebab-case, got ' + JSON.stringify(g) + ')'); });
 }
 
 /* ---------- load ----------
@@ -622,6 +684,41 @@ function selfTest() {
     ok('a misspelled ledger sub-key is rejected rather than ignored', /ledger: unknown key `enable`/.test(String((err() || {}).message)));
     write(Object.assign({}, minimal, { ledger: true }));
     ok('a ledger section that is not an object is rejected', /`ledger` must be an object/.test(String((err() || {}).message)));
+    // The covering-test and CI sections. Absent means the generic rules and nothing tolerated.
+    write(minimal);
+    const cov = fresh().coveringTests;
+    eq('an absent coveringTests key means the default glob, no pins, no table rule', [cov.testGlob, cov.pins, cov.migrations], ['tests/**/*.test.js', [], null]);
+    eq('an absent ci key means the defaults', [fresh().ci.workflow, fresh().ci.artifact, fresh().ci.allowSkip, fresh().ci.absent], ['CI', 'gates-json', {}, []]);
+    write(Object.assign({}, minimal, { coveringTests: { testGlob: 'src/**/*.spec.js', pins: ['src/a.spec.js'], migrations: { dir: 'db/migrations', tablePattern: 'create table (\\w+)' } } }));
+    eq('a stated coveringTests is carried through', fresh().coveringTests.migrations.dir, 'db/migrations');
+    write(Object.assign({}, minimal, { coveringTests: { pin: [] } }));
+    ok('a misspelled coveringTests sub-key is rejected', /coveringTests: unknown key `pin`/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { coveringTests: { testGlob: '../tests/*.js' } }));
+    ok('a test glob that climbs out is rejected', /coveringTests\.testGlob must be a repo-relative glob/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { coveringTests: { pins: ['/etc/x.test.js'] } }));
+    ok('an absolute pin is rejected', /coveringTests\.pins\[0\]/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { coveringTests: { migrations: { dir: 'db', tablePattern: 'create table \\w+' } } }));
+    ok('a table pattern with no capture group is rejected', /tablePattern needs a capture group/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { coveringTests: { migrations: { dir: 'db', tablePattern: '(unclosed' } } }));
+    ok('a table pattern that does not compile is rejected', /tablePattern does not compile/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { coveringTests: { migrations: { dir: 'db' } } }));
+    ok('a migrations section with no pattern is rejected', /tablePattern must be a regular expression/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { coveringTests: { migrations: { dir: 'db', pattern: 'x' } } }));
+    ok('a misspelled migrations sub-key is rejected', /migrations: unknown key `pattern`/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ci: { artifact: 'gates-json-node*', allowSkip: { docs: 1 }, absent: ['parity'] } }));
+    eq('a stated ci section is carried through', [fresh().ci.artifact, fresh().ci.allowSkip, fresh().ci.absent, fresh().ci.workflow], ['gates-json-node*', { docs: 1 }, ['parity'], 'CI']);
+    write(Object.assign({}, minimal, { ci: { workflow: 'CI', artefact: 'x' } }));
+    ok('a misspelled ci sub-key is rejected', /ci: unknown key `artefact`/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ci: { allowSkip: { docs: '1' } } }));
+    ok('a skip count that is a string is rejected', /ci\.allowSkip\.docs must be a positive integer/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ci: { allowSkip: { docs: 0 } } }));
+    ok('a skip count of 0 is rejected', /ci\.allowSkip\.docs must be a positive integer/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ci: { allowSkip: { Docs: 1 } } }));
+    ok('a skip keyed by something that is not a gate name is rejected', /ci\.allowSkip: `Docs` is not a gate name/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ci: { absent: 'parity' } }));
+    ok('an absent list that is not an array is rejected', /ci\.absent must be an array/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ci: { workflow: '' } }));
+    ok('an empty workflow name is rejected', /ci\.workflow must be/.test(String((err() || {}).message)));
 
     write(Object.assign({ modes: { default: 'hitl' } }, minimal));
     ok('the section misspelled at the top level is rejected too', /unknown top-level key\(s\) `modes`/.test(String((err() || {}).message)));
@@ -680,6 +777,7 @@ function selfTest() {
 }
 
 module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, LEDGER_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
+module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, COVERING_KEYS, MIGRATIONS_KEYS, CI_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
 
 if (require.main === module) {
   if (process.argv.slice(2).includes('--self-test')) selfTest();
