@@ -51,6 +51,11 @@ the runner holds no gate list of its own and requires no file from the project i
 | `... --accept` | rewrites the baseline. Refuses on a red suite |
 | `... --only a,b` | a subset. A name matching no gate is refused before anything is written |
 | `... --allow-skip g=n` | tolerates n skips in gate g, for this invocation only |
+| `... --accept --lower g=why` | lets a re-baseline lower gate g's pass or total; the reason is recorded as `lowered` |
+| `... --accept --only a` | a scoped re-baseline: rows that did not run are kept as recorded |
+| `... --check --absent g` | gate g's whole dependency is missing here: reported ABSENT, never green |
+| `... --slow-files n` | after each `node --test` gate's verdict, its n slowest files (display only) |
+| `... --help` | the usage lines. An unknown argument exits 2 before anything runs or is written |
 
 **`--check` reds on:** any fail · a non-zero exit with no fails · `pass` below the baseline ·
 the total below the baseline total (a check vanished) · any skip not allowed by the caller ·
@@ -60,6 +65,12 @@ a baseline gate missing from the run · no GATE line at all · artifacts that do
   is acceptable. Only the caller can, with `--allow-skip`, where the decision is visible in the
   command and in CI config. A declared skip goes through one formula on both sides of the
   comparison.
+- **A re-baseline cannot lower a figure silently.** A green `--accept` whose pass or total falls
+  for any baselined gate, or that drops a gate, is refused unless `--lower` names that gate with
+  a reason. A typo in a flag is a usage error, not a full run that overwrites `gates.json`.
+- **Absent is narrow.** `--absent g` stands the baseline floors down only for a gate that ran
+  nothing and whose skip is also allowed; a partial skip is still a vanished check. It is refused
+  with `--accept`, so nothing absent is recorded. `close-phase.js` takes the same flag.
 - **An unconfigured check declares itself.** With `artifacts` empty, the reproducible-build check
   prints that it graded nothing and reports `skipped=1`. No green line stands in for it.
 - **A re-baseline is its own commit**, subject starting `gates:`, so a moved figure is a diff

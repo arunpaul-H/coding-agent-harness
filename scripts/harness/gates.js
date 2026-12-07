@@ -38,6 +38,18 @@
 
    `--accept` rewrites the baseline. That is a deliberate re-baseline, so its
    commit subject must start `gates:` — enforced at commit time, not here.
+   It refuses to LOWER a baselined gate (pass or total falls, or the gate is not in
+   the run) unless that gate is named with a reason: `--lower <gate>=<why>`. The
+   reason is printed as `LOWERED ...` and recorded in the baseline's `lowered` field.
+   `--accept --only <gates>` is a SCOPED re-baseline: only those rows change.
+
+   `--absent <gate>` (with --check only) names a WHOLE gate whose dependency is not
+   on this machine. It is reported as absent, never as green, and stands down the
+   baseline floors for that gate only if it ran nothing at all.
+
+   Every argument is known or nothing runs: an unknown one, or a value flag with no
+   value, exits 2 before any gate starts and before gates.json is written. `--help`
+   prints the Run lines below.
 
    WHERE THE SUITE COMES FROM
    `harness.config.json` and nowhere else. This file holds no gate list, no app
@@ -52,12 +64,24 @@
          node scripts/harness/gates.js --accept         run all, rewrite the baseline
          node scripts/harness/gates.js --only test,docs
          node scripts/harness/gates.js --check --allow-skip reproducible-build=1
+         node scripts/harness/gates.js --accept --lower <gate>=<reason>[,<gate>=<reason>]
+                                                        a deliberate lowering, named and explained
+         node scripts/harness/gates.js --accept --only docs
+                                                        a SCOPED re-baseline: only the named rows change
+         node scripts/harness/gates.js --check --allow-skip db=1 --absent db
+                                                        a WHOLE gate whose dependency is not on this machine
+         node scripts/harness/gates.js --check --slow-files 10
+                                                        also print the 10 slowest files of each
+                                                        `node --test` gate (display only)
          node scripts/harness/gates.js --self-test      no gates run; checks this file
+         node scripts/harness/gates.js --help           prints these lines; no gates run
    ============================================================ */
 const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const { pathToFileURL } = require('node:url');
 const { load, ROOT, fatal } = require('./config.js');
 
 // ! Beside this script, NOT in the repo root — measured in the harness this was
@@ -74,7 +98,56 @@ const BASELINE_JSON = path.join(__dirname, 'gates.baseline.json');
 // colliding with it.
 const ARTIFACT_GATE = 'reproducible-build';
 
-/* ---------- argv ---------- */
+/* ---------- argv ----------
+   Every argument used to be looked up with includes(), so one this file did not know
+   was simply ignored: a typo, `--help`, or `--only` with no value ran the WHOLE suite
+   and overwrote gates.json on its way. checkArgv is pure, and main() calls it before
+   anything else; nothing at module scope exits, because close-phase.js and others
+   require this file under argv of their own. A flag mapped to true takes the next
+   argument as its value. An EMPTY value is allowed, because CI passes a derived
+   `--allow-skip "$SKIPS"` that is empty when nothing is declared. */
+const FLAGS = {
+  '--check': false, '--accept': false, '--self-test': false, '--help': false,
+  '--only': true, '--allow-skip': true, '--lower': true, '--absent': true, '--slow-files': true,
+};
+const pairs = (v) => String(v).split(',').map((s) => s.trim()).filter(Boolean);
+function checkArgv(args) {
+  const errs = [];
+  const seen = {};
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (!Object.prototype.hasOwnProperty.call(FLAGS, a)) { errs.push('unknown argument: ' + a); continue; }
+    if (seen[a] !== undefined) errs.push(a + ' is given twice');
+    seen[a] = true;
+    if (!FLAGS[a]) continue;
+    const v = args[i + 1];
+    if (v === undefined || v.startsWith('--')) { errs.push(a + ' needs a value'); continue; }
+    seen[a] = v;
+    i += 1;
+  }
+  if (seen['--check'] && seen['--accept']) errs.push('--check and --accept are two different runs: pick one');
+  // An --only whose value names nothing (`--only ""`, `--only ,`) filtered nothing and ran every gate.
+  if (typeof seen['--only'] === 'string' && !pairs(seen['--only']).length) errs.push('--only names no gate');
+  for (const p of typeof seen['--allow-skip'] === 'string' ? pairs(seen['--allow-skip']) : []) {
+    if (!/^[a-z][a-z0-9-]*(=\d+)?$/.test(p)) errs.push('--allow-skip ' + p + ': expected <gate> or <gate>=<count>');
+  }
+  if (seen['--lower'] !== undefined && !seen['--accept']) errs.push('--lower needs --accept: only a re-baseline can lower a figure');
+  for (const p of typeof seen['--lower'] === 'string' ? pairs(seen['--lower']) : []) {
+    const eq = p.indexOf('=');
+    if (eq < 1 || !p.slice(eq + 1).trim()) errs.push('--lower ' + (eq > 0 ? p.slice(0, eq) : p) + ': expected <gate>=<reason>, and the reason is the point');
+  }
+  // An absent gate is never recorded: a baseline written on a machine missing a dependency
+  // would carry its skip as the figure of record.
+  if (seen['--absent'] !== undefined && !seen['--check']) errs.push('--absent needs --check: an absent gate is never recorded as a baseline');
+  for (const p of typeof seen['--absent'] === 'string' ? pairs(seen['--absent']) : []) {
+    if (!/^[a-z][a-z0-9-]*$/.test(p)) errs.push('--absent ' + p + ': expected a gate name');
+  }
+  if (typeof seen['--slow-files'] === 'string' && !/^[1-9]\d*$/.test(seen['--slow-files'])) {
+    errs.push('--slow-files ' + seen['--slow-files'] + ': expected a positive whole number');
+  }
+  return errs;
+}
+
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
 function valueOf(flag) {
@@ -96,6 +169,16 @@ const ALLOW_SKIP = (valueOf('--allow-skip') || '').split(',').map((s) => s.trim(
     m[pair.slice(0, eq)] = Number(pair.slice(eq + 1)) || 0;
     return m;
   }, {});
+// --absent db — this machine lacks the dependency for that WHOLE gate (violations below).
+// The gate's skip must still be declared with --allow-skip.
+const ABSENT = pairs(valueOf('--absent') || '').reduce((m, n) => { m[n] = true; return m; }, {});
+// --lower lint=<why> — the one way --accept may record a lower figure (lowerings below).
+const LOWER = pairs(valueOf('--lower') || '').reduce((m, pair) => {
+  const eq = pair.indexOf('=');
+  if (eq > 0) m[pair.slice(0, eq)] = pair.slice(eq + 1).trim();
+  return m;
+}, {});
+const SLOW_FILES = Number(valueOf('--slow-files')) || 0;
 
 /* ---------- the config, read once and late ----------
    Late because `--self-test` must work in a tree with no config at all: it tests
@@ -132,10 +215,55 @@ function gateEnv() {
   for (const k of SCRUB_ENV) delete env[k];
   return env;
 }
+// ! maxBuffer. spawnSync's default is 1 MiB, and a large suite's TAP stream outgrows
+// it: the child is killed mid-stream, the summary never arrives, and the gate reads
+// NO VERDICT with no failing check, which sends the reader to the wrong place.
+// 64 MiB leaves an order of magnitude of room.
+const MAX_BUFFER = 64 * 1024 * 1024;
 function runCommand(command) {
   return spawnSync(nodeCommand(command), {
-    shell: true, cwd: ROOT, encoding: 'utf8', env: gateEnv(), windowsHide: true,
+    shell: true, cwd: ROOT, encoding: 'utf8', env: gateEnv(), windowsHide: true, maxBuffer: MAX_BUFFER,
   });
+}
+
+/* ---------- per-file test timing (display only, never part of a verdict) ----------
+   `--slow-files N` adds a SECOND node:test reporter (test-timing-reporter.js, beside
+   this file) to a `node --test` gate, writing `<ms>\t<file>` rows to a temp file, and
+   prints the N slowest files after the gate's verdict line. A slow suite otherwise
+   names no culprit. The verdict is still read off the primary stream alone.
+
+   Opt-in, and it leaves the command untouched whenever adding a reporter could change
+   what the adapter reads: naming ANY reporter replaces node's default one, so the
+   primary `tap` -> stdout pair is named too, and a command that already names its own
+   reporter is left alone, because node pairs reporters with destinations by position.
+   Pure: the reporter's URL is passed in, null when the file is not there. */
+const TIMING_REPORTER = path.join(__dirname, 'test-timing-reporter.js');
+const NODE_TEST_CMD = /^node\s+--test(?=\s|$)/;
+function timingPlan(command, adapter, reporterUrl, dest) {
+  if (adapter !== 'node-test') return { silent: true };
+  if (!NODE_TEST_CMD.test(String(command))) return { why: 'its command does not start with `node --test`' };
+  if (/--test-reporter/.test(String(command))) {
+    return { why: 'its command names its own reporter, and node pairs reporters with destinations by position' };
+  }
+  if (!reporterUrl) return { why: path.basename(TIMING_REPORTER) + ' is not beside gates.js' };
+  return {
+    command: String(command).replace(NODE_TEST_CMD, 'node --test --test-reporter=tap --test-reporter-destination=stdout'
+      + ' "--test-reporter=' + reporterUrl + '" "--test-reporter-destination=' + dest + '"'),
+  };
+}
+function slowFiles(text, n) {
+  return String(text || '').split('\n')
+    .map((l) => l.match(/^(\d+(?:\.\d+)?)\t(.+)$/))
+    .filter(Boolean)
+    .map((m) => ({ file: m[2], ms: Number(m[1]) }))
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, n);
+}
+function formatSlowFiles(rows, n) {
+  if (!rows.length) return '    slowest test files: no per-file timing was recorded';
+  return ['    slowest test files (top ' + Math.min(n, rows.length) + ', test time only, load excluded):']
+    .concat(rows.map((r) => '    ' + (r.ms / 1000).toFixed(1).padStart(7) + 's  '
+      + path.relative(ROOT, r.file).split(path.sep).join('/'))).join('\n');
 }
 // `optional: true` means "an ABSENT TOOL declares a skip, not a fail". It does not
 // mean the gate is optional: a tool that is present and unhappy still fails. The
@@ -326,7 +454,8 @@ function artifactGate(cfg) {
    Built from `config.gates`, IN DECLARATION ORDER, with the artifact check last.
    Order is the config's because a repo's gates are not independent: a build gate
    has to run before the check that grades what it produced. */
-function buildGates(cfg) {
+function buildGates(cfg, opts) {
+  const slow = (opts && opts.slowFiles) || 0;
   const gates = cfg.gates.map((spec) => {
     let adapter;
     try { adapter = resolveAdapter(spec.adapter); }
@@ -334,7 +463,25 @@ function buildGates(cfg) {
     return {
       name: spec.name,
       optional: Boolean(spec.optional),
-      run: () => runCommand(spec.command),
+      run: () => {
+        if (!slow) return runCommand(spec.command);
+        const dest = path.join(os.tmpdir(), 'harness-test-timing-' + process.pid + '-' + spec.name + '.tsv');
+        const url = fs.existsSync(TIMING_REPORTER) ? pathToFileURL(TIMING_REPORTER).href : null;
+        const plan = timingPlan(spec.command, spec.adapter, url, dest);
+        const r = runCommand(plan.command || spec.command);
+        if (plan.command) r.__timing = dest;
+        else if (plan.why) r.__timingWhy = plan.why;
+        return r;
+      },
+      // Display only: runAll prints this after the verdict line and never reads it.
+      report: slow ? (r) => {
+        if (r.__timingWhy) return '    slowest test files: not available — ' + r.__timingWhy;
+        if (!r.__timing) return '';
+        let text = '';
+        try { text = fs.readFileSync(r.__timing, 'utf8'); } catch (e) { /* reported as none below */ }
+        try { fs.unlinkSync(r.__timing); } catch (e) { /* a leftover temp file is harmless */ }
+        return formatSlowFiles(slowFiles(text, slow), slow);
+      } : undefined,
       parse: (r) => {
         if (spec.optional && toolMissing(r)) {
           // `exit: 0` overrides the shell's. A tool that is not installed exits
@@ -360,7 +507,7 @@ function buildGates(cfg) {
   return gates;
 }
 let REGISTRY = null;
-const registry = () => (REGISTRY || (REGISTRY = buildGates(config())));
+const registry = () => (REGISTRY || (REGISTRY = buildGates(config(), { slowFiles: SLOW_FILES })));
 
 /* ---------- the GATE line parser ---------- */
 // Exported, and deliberately strict: it reads the LAST GATE line for this gate's
@@ -396,7 +543,9 @@ const unknownGates = (requested, registered) => requested.filter((n) => !registe
 // One gate's verdict against one baseline row. Returns the list of reasons it is
 // red; an empty list is green. Pure, so the tests drive it with literals instead
 // of booting a whole suite.
-function violations(name, cur, base, allowSkip) {
+// A gate that ran nothing and declared every check it holds skipped: its dependency is not here.
+const wholeSkip = (v) => Boolean(v) && v.pass === 0 && v.fail === 0 && v.skipped > 0 && v.exit === 0;
+function violations(name, cur, base, allowSkip, absent) {
   const out = [];
   if (!cur) { out.push(name + ': did not run (present in the baseline)'); return out; }
   if (cur.missingVerdict) out.push(name + ': emitted no GATE line — the gate died before its verdict');
@@ -429,7 +578,15 @@ function violations(name, cur, base, allowSkip) {
   // not a check gone, so it is part of the total. A gate that skips more checks
   // than it declares is red here, which is the figure discipline every gate is
   // asked for anyway: "emits skipped=n with an exact figure".
-  if (base) {
+  // `--absent <gate>` is the one exception, and it is narrow on purpose: a runner with
+  // no database cannot run a database gate, so a gate baselined at 900 checks accounts
+  // for one there and --check is red on every such runner by construction. The caller
+  // names the gate, the gate must have run NOTHING (a partial skip is still a vanished
+  // check), and main() prints that its baselined checks did not run. The skip itself
+  // still needs --allow-skip, and --absent is refused with --accept, so nothing absent
+  // is ever recorded.
+  const isAbsent = Boolean(absent) && Object.prototype.hasOwnProperty.call(absent, name) && wholeSkip(cur);
+  if (base && !isAbsent) {
     if (cur.skipped === 0 && cur.pass < base.pass) out.push(name + ': pass ' + cur.pass + ' < baseline ' + base.pass);
     const total = tally(cur);
     // The fallback for a baseline recorded before `total` existed goes through the
@@ -505,6 +662,56 @@ function acceptBlockers(gates, allowSkip, dir) {
   return blocking;
 }
 
+/* Why `--accept` refuses even on a GREEN suite: it would LOWER the baseline.
+   acceptBlockers judges the run with no baseline at all, so a declared skip passes it,
+   and `--accept --allow-skip db=1` on a machine without the database wrote skipped=1
+   over a gate baselined at hundreds of checks. --check could then never see the loss:
+   its pass floor stands down for a skip and the total it compares against was the
+   lowered one. So every gate in the OLD baseline is compared with this run here, on
+   the two figures violations() floors: pass, and the checks accounted for. A gate
+   missing from the run would leave the baseline, the deepest lowering of all. A
+   lowering is allowed only when `--lower` names that gate with a reason; an excuse
+   that excuses nothing is refused too, or it becomes a habit. Pure. */
+function lowerings(oldGates, newGates, lower) {
+  const excuse = lower || {};
+  const blocked = [];
+  const lowered = [];
+  const used = new Set();
+  for (const n of Object.keys(oldGates || {})) {
+    const was = oldGates[n];
+    const now = newGates[n];
+    const why = [];
+    if (!now) why.push('not in this run, so it would leave the baseline');
+    else {
+      if (now.pass < was.pass) why.push('pass ' + was.pass + ' -> ' + now.pass);
+      const wasTotal = typeof was.total === 'number' ? was.total : tally(was);
+      if (tally(now) < wasTotal) why.push('total ' + wasTotal + ' -> ' + tally(now));
+    }
+    if (!why.length) continue;
+    if (Object.prototype.hasOwnProperty.call(excuse, n)) {
+      used.add(n);
+      lowered.push(n + ': ' + why.join(', ') + ' (' + excuse[n] + ')');
+    } else {
+      blocked.push(n + ': ' + why.join(', ') + ' — pass --lower ' + n + '=<reason> if this is deliberate');
+    }
+  }
+  for (const n of Object.keys(excuse)) {
+    if (!used.has(n)) blocked.push('--lower ' + n + ': this run lowers nothing for that gate; drop the excuse');
+  }
+  return { blocked: blocked, lowered: lowered };
+}
+
+/* `--accept --only <gates>`: a SCOPED re-baseline. Only the gates that ran are judged
+   and replaced; every other row is kept exactly as recorded, so nothing leaves the
+   baseline and nothing un-run is vouched for. Without it, `--only` with `--accept`
+   wrote a baseline holding only the gates that ran. It exists because a doc-only
+   change moves one figure, and the full suite can be the slowest thing in the repo.
+   `scoped` names what this run recorded, so a mixed baseline is legible. Pure. */
+function mergeBaseline(old, gates, meta) {
+  const merged = Object.assign({}, (old && old.gates) || {}, gates);
+  return Object.assign({}, old || {}, { gates: merged, scoped: Object.assign({ gates: Object.keys(gates) }, meta) });
+}
+
 // `opts` exists for the tests: { gates, dir, log, write } swap the gate table,
 // where a red gate's output is kept, and where the progress lines go. A real run
 // passes none of them.
@@ -541,6 +748,8 @@ function runAll(names, opts) {
     // the only trace of a not-applicable check is a figure of 0, which reads
     // identically to a check that ran and found nothing to do.
     if (row.note) say('    note: ' + row.note);
+    // Display only: a gate's optional `report` prints extra lines and never touches the row.
+    if (g.report) { try { const extra = g.report(r); if (extra) say(extra); } catch (e) { /* never a verdict */ } }
     // A gate that produced nothing usable is worth its output; a green one is not.
     if (missingVerdict || row.exit !== 0 || row.fail > 0) {
       const tail = String(r.stdout || '').split('\n').slice(-14).join('\n');
@@ -628,6 +837,63 @@ function selfTest() {
   eq('--only: one good name does not excuse a bad one', unknownGates(['test', 'nope'], ['test', 'docs']), ['nope']);
   eq('--only: no --only at all is not an error', unknownGates([], ['test', 'docs']), []);
 
+  /* strict argv: an argument this file does not know is refused, never ignored into a full run */
+  eq('argv: the documented forms are known', [['--check', '--allow-skip', 'reproducible-build=1'], ['--only', 'test,docs'],
+    ['--help'], ['--accept', '--lower', 'lint=why'], ['--check', '--allow-skip', 'db=1', '--absent', 'db'],
+    ['--check', '--slow-files', '10'], ['--check', '--allow-skip', '']].map(checkArgv), [[], [], [], [], [], [], []]);
+  eq('argv: an unknown flag is refused', checkArgv(['--chek']), ['unknown argument: --chek']);
+  eq('argv: a flag with no value is refused', checkArgv(['--only']), ['--only needs a value']);
+  eq('argv: ...including one followed by another flag', checkArgv(['--only', '--check']), ['--only needs a value']);
+  eq('argv: an --only that names nothing is refused, not a full run', checkArgv(['--only', ',']), ['--only names no gate']);
+  eq('argv: a flag given twice is refused', checkArgv(['--check', '--check']).length, 1);
+  eq('argv: --check with --accept is refused', checkArgv(['--check', '--accept']).length, 1);
+  eq('argv: --lower without --accept is refused', checkArgv(['--check', '--lower', 'lint=why']).length, 1);
+  eq('argv: --lower with no reason is refused', checkArgv(['--accept', '--lower', 'lint']).length, 1);
+  eq('argv: --absent is a --check flag only', checkArgv(['--accept', '--absent', 'db']).length, 1);
+  eq('argv: --slow-files wants a positive whole number', checkArgv(['--check', '--slow-files', '0']).length, 1);
+
+  /* --accept cannot lower a baselined gate unless --lower names it */
+  const full = { db: { pass: 900, fail: 0, skipped: 0, total: 900 } };
+  const dbSkip = { db: { pass: 0, fail: 0, skipped: 1, total: 1 } };
+  eq('accept: a declared skip over a full baseline is a lowering, and is refused', lowerings(full, dbSkip, {}).blocked.length, 1);
+  eq('accept: ...unless --lower names it, and then it is printed', lowerings(full, dbSkip, { db: 'why' }),
+    { blocked: [], lowered: ['db: pass 900 -> 0, total 900 -> 1 (why)'] });
+  eq('accept: a gate left out of the run is a lowering', lowerings(full, {}, {}).blocked.length, 1);
+  eq('accept: an unused --lower is refused', lowerings(full, full, { db: 'why' }).blocked.length, 1);
+  eq('accept: holding or raising is not a lowering', lowerings(full, { db: { pass: 901, fail: 0, skipped: 0 } }, {}), { blocked: [], lowered: [] });
+  eq('accept: the first baseline lowers nothing', lowerings({}, dbSkip, {}), { blocked: [], lowered: [] });
+  const scopedOld = { commit: 'old', gates: { docs: { pass: 10, total: 10 }, test: { pass: 5, total: 5 } } };
+  const scopedNew = mergeBaseline(scopedOld, { docs: { pass: 11, total: 11 } }, { commit: 'new' });
+  eq('scoped accept: the gate that ran is replaced', scopedNew.gates.docs, { pass: 11, total: 11 });
+  eq('scoped accept: a gate that did not run keeps its row', scopedNew.gates.test, { pass: 5, total: 5 });
+  eq('scoped accept: it says what it recorded', scopedNew.scoped, { gates: ['docs'], commit: 'new' });
+  eq('scoped accept: the old run meta is not rewritten', scopedNew.commit, 'old');
+
+  /* --absent: a whole-gate skip the caller names stands the floors down; nothing else does */
+  const absentRow = { pass: 0, fail: 0, skipped: 1, total: 1, exit: 0 };
+  eq('absent: a named whole-gate skip is green against a full baseline', violations('db', absentRow, full.db, { db: 1 }, { db: true }), []);
+  eq('absent: ...and the same skip NOT named is still a vanished check', violations('db', absentRow, full.db, { db: 1 }).length > 0, true);
+  eq('absent: a partial skip is still a vanished check',
+    violations('db', { pass: 890, fail: 0, skipped: 1, exit: 0 }, full.db, { db: 1 }, { db: true }).length > 0, true);
+  eq('absent: the skip itself must still be declared', violations('db', absentRow, full.db, {}, { db: true }).length > 0, true);
+  eq('absent: a gate that exited non-zero is not absent', wholeSkip(Object.assign({}, absentRow, { exit: 1 })), false);
+
+  /* --slow-files: the injection decision, and the reading of what the reporter wrote */
+  const URL_ = 'file:///r/test-timing-reporter.js';
+  eq('timing: a plain `node --test` gate gets the tap pair AND the timing pair',
+    timingPlan('node --test tests/', 'node-test', URL_, '/t/x.tsv').command,
+    'node --test --test-reporter=tap --test-reporter-destination=stdout "--test-reporter=' + URL_ + '" "--test-reporter-destination=/t/x.tsv" tests/');
+  eq('timing: a gate on another adapter is left alone, silently', timingPlan('node --test', 'gate-line', URL_, 'd'), { silent: true });
+  eq('timing: a command naming its own reporter is left alone, and says why',
+    typeof timingPlan('node --test --test-reporter=spec', 'node-test', URL_, 'd').why, 'string');
+  eq('timing: a command that is not `node --test` is left alone', typeof timingPlan('npm test', 'node-test', URL_, 'd').why, 'string');
+  eq('timing: `node --test-only` is not `node --test`', typeof timingPlan('node --test-only x', 'node-test', URL_, 'd').why, 'string');
+  eq('timing: no reporter file, no injection', typeof timingPlan('node --test', 'node-test', null, 'd').why, 'string');
+  eq('timing: slowest first, top N, junk skipped',
+    slowFiles('12.5\ta.test.js\n300\tb.test.js\nnot a row\n40.25\tc.test.js\n', 2), [{ file: 'b.test.js', ms: 300 }, { file: 'c.test.js', ms: 40.25 }]);
+  eq('timing: nothing to read is an empty list, never a throw', slowFiles(null, 5), []);
+  eq('timing: an empty list says so', /no per-file timing/.test(formatSlowFiles([], 5)), true);
+
   /* the adapters */
   eq('the default adapter is the GATE line parser', resolveAdapter(undefined), ADAPTERS['gate-line']);
   const unknown = (() => { try { resolveAdapter('node_test'); return null; } catch (e) { return e; } })();
@@ -666,6 +932,7 @@ function selfTest() {
   /* node re-pointing */
   eq('a bare `node` is re-pointed at this runtime', nodeCommand('node --test x').startsWith('"' + process.execPath + '"'), true);
   eq('...and only at the start of the command', nodeCommand('npm run node-thing'), 'npm run node-thing');
+  eq('a gate\'s output buffer is far above spawnSync\'s 1 MiB default', MAX_BUFFER >= 64 * 1024 * 1024, true);
 
   /* the state files live beside the script, not at the repo root */
   eq('gates.json lives beside this script', path.dirname(GATES_JSON), __dirname);
@@ -721,6 +988,20 @@ function selfTest() {
 
 /* ---------- main ---------- */
 function main() {
+  // First, before the self-test, the config, a gate or a write: an argument this file
+  // does not know is a usage error, never a full run.
+  const bad = checkArgv(argv);
+  if (bad.length) {
+    for (const e of bad) console.log('FAIL — ' + e);
+    console.log('   nothing ran, and ' + path.relative(ROOT, GATES_JSON) + ' is untouched. Usage: node scripts/harness/gates.js --help');
+    process.exit(2);
+  }
+  if (has('--help')) {
+    const src = fs.readFileSync(__filename, 'utf8');
+    const at = src.indexOf('   Run:');
+    console.log(src.slice(at, src.indexOf('   ===', at)).trimEnd());
+    process.exit(0);
+  }
   if (SELF_TEST) return selfTest();
 
   const GATES = registry();
@@ -766,12 +1047,40 @@ function main() {
       }
       process.exit(1);
     }
-    const accepted = Object.assign({
-      _readme: ['The verdict of record. Written ONLY by `node scripts/harness/gates.js --accept`,',
-        'which refuses unless the suite is green. A re-baseline is a deliberate act, so its',
-        'commit subject must start `gates:` — enforced at commit time, not here.'],
-    }, doc);
-    fs.writeFileSync(BASELINE_JSON, JSON.stringify(accepted, null, 2) + '\n');
+    // A green suite still may not LOWER the baseline unless each lowering is named
+    // (lowerings above). No baseline file is a first recording; one that will not parse
+    // cannot prove that nothing falls.
+    let old = { gates: {} };
+    if (fs.existsSync(BASELINE_JSON)) {
+      try { old = JSON.parse(fs.readFileSync(BASELINE_JSON, 'utf8')); }
+      catch (e) {
+        console.log('\nREFUSING TO RE-BASELINE — ' + path.relative(ROOT, BASELINE_JSON) + ' will not parse (' + e.message + '),');
+        console.log('   so nothing can show this run does not lower it. Restore it from git first.');
+        process.exit(1);
+      }
+    }
+    // Scoped (--only): judge only the rows this run replaces; the rest are kept, not vouched for.
+    const oldGates = old.gates || {};
+    const judged = names.length
+      ? Object.keys(oldGates).filter((n) => names.includes(n)).reduce((m, n) => { m[n] = oldGates[n]; return m; }, {})
+      : oldGates;
+    const low = lowerings(judged, gates, LOWER);
+    if (low.blocked.length) {
+      console.log('\nREFUSING TO RE-BASELINE — this run would LOWER ' + path.relative(ROOT, BASELINE_JSON) + ':');
+      for (const r of low.blocked) console.log('  x ' + r);
+      process.exit(1);
+    }
+    for (const l of low.lowered) console.log('LOWERED ' + l);
+    const README = ['The verdict of record. Written ONLY by `node scripts/harness/gates.js --accept`,',
+      'which refuses unless the suite is green. A re-baseline is a deliberate act, so its',
+      'commit subject must start `gates:` — enforced at commit time, not here.',
+      '`lowered`, when present, names each gate a re-baseline deliberately lowered, with the',
+      'reason given to --lower. `scoped`, when present, names the rows an --only re-baseline replaced.'];
+    const meta = { generatedAt: doc.generatedAt, commit: doc.commit, dirty: doc.dirty, node: doc.node };
+    const base = names.length ? mergeBaseline(old, gates, meta) : doc;
+    const record = Object.assign({ _readme: README }, base, { _readme: README });
+    if (low.lowered.length) record.lowered = Object.assign({}, names.length ? old.lowered : {}, LOWER);
+    fs.writeFileSync(BASELINE_JSON, JSON.stringify(record, null, 2) + '\n');
     console.log('wrote ' + path.relative(ROOT, BASELINE_JSON) + ' — this is a deliberate RE-BASELINE.');
     console.log('! its commit subject must start `gates:` so the change is legible in `git log --oneline`.');
     process.exit(0);
@@ -807,7 +1116,13 @@ function main() {
     if (gates[n] && !baseGates[n]) {
       console.log('! ' + n + ': ran with no baseline row — NOT protected by pass-by-absence or the pass floor until `--accept`');
     }
-    const found = violations(n, gates[n], baseGates[n], ALLOW_SKIP);
+    if (ABSENT[n] && baseGates[n]) {
+      const baseTotal = typeof baseGates[n].total === 'number' ? baseGates[n].total : tally(baseGates[n]);
+      console.log(wholeSkip(gates[n])
+        ? '! ' + n + ': ABSENT on this machine (--absent) — its ' + baseTotal + ' baselined checks did NOT run and are not judged here'
+        : '! ' + n + ': named --absent but it ran checks, so nothing is excused — drop it from --absent');
+    }
+    const found = violations(n, gates[n], baseGates[n], ALLOW_SKIP, ABSENT);
     // Red against the baseline only (a vanished check, an undeclared skip): its
     // output is kept now.
     if (found.length) keepHeldOutput(n, gates[n]);
@@ -827,8 +1142,11 @@ function main() {
     }
     process.exit(1);
   }
-  const summary = subjects.map((n) => n + ' ' + gates[n].pass + '/' + gates[n].total
-    + (gates[n].skipped ? ' (' + gates[n].skipped + ' skipped, declared)' : '')).join(' . ');
+  // An absent gate is named as absent: green-by-absence would read exactly like green.
+  const summary = subjects.map((n) => (ABSENT[n] && wholeSkip(gates[n])
+    ? n + ' ABSENT (declared; its checks did not run)'
+    : n + ' ' + gates[n].pass + '/' + gates[n].total
+      + (gates[n].skipped ? ' (' + gates[n].skipped + ' skipped, declared)' : ''))).join(' . ');
   console.log('GATES GREEN — ' + summary);
   process.exit(0);
 }
@@ -837,6 +1155,7 @@ module.exports = {
   parseGateLine, violations, tally, unknownGates, runAll, acceptBlockers,
   keepRedOutput, redFile, resolveAdapter, ADAPTERS, buildGates, artifactGate,
   resolveArtifacts, globToRegExp, toolMissing, nodeCommand, ARTIFACT_GATE,
+  checkArgv, pairs, lowerings, mergeBaseline, wholeSkip, timingPlan, slowFiles, formatSlowFiles,
 };
 
 if (require.main === module) main();
