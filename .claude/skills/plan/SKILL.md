@@ -25,6 +25,14 @@ Tracks live under `project.tracksDir` in `harness.config.json`; `docs/tracks` be
 that proves it. A phase with no exit command is a wish. Record what the previous phase actually
 delivered and every deviation from what it was asked to do, in the same pass.
 
+A phase that replaces or kills a path lists the removal first, with the grep evidence it is dead,
+and a `Cut:` line: what was questioned, who owns it, what is deliberately not built. Requirements
+someone outside the code owns (consent, audit logs, retention, compliance wording) are never cut
+candidates. A defect phase's `first_commit:` is the failing test, then the fix. A phase adding a
+flag that must stay in sync with another, or a branch on lifecycle state, says whether a
+table-driven state map or plain code reads better. A decision later phases lean on records the
+alternatives it rejected in `plan.md`, not in a new file.
+
 **`handoff.md`** — exactly ONE ▶ block, replaced wholesale, never appended. It is written for a
 session with NO memory of this one, and `node scripts/harness/handoff-lint.js <id>` is the
 acceptance test. It reds unless the block carries: a `Read` line naming paths that resolve today ·
@@ -43,6 +51,7 @@ Set `phase_next:` in the handoff frontmatter: `close-phase.js` closes that numbe
 - Do not restate a gate total anywhere, including in a commit subject.
 - Do not leave a second ▶ block anywhere in the repo; docs-lint fails it.
 - Do not carry forward a work item without saying who it is blocked on.
+- Do not hand the user a question a check can answer: run the check, and decide with what it shows.
 
 ## Then
 
