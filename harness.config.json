@@ -251,5 +251,25 @@
       "report a tool as enabled that this file never named."
     ],
     "enabled": ["claude-code"]
+  },
+
+  "ledger": {
+    "_readme": [
+      "THE AGENT-CALL LEDGER, written by the first pre-tool handler of the hook entry.",
+      "enabled  true records one hash-chained row per tool call (the tool's name, a SHA-256 of its",
+      "         input, who, when; never the input), denied attempts included. false, the default",
+      "         and the value here, makes the handler do nothing at all. It never denies, never",
+      "         prints and never stops another handler: it fails open, and a gap in a day's `seq`",
+      "         is the evidence of a call it missed.",
+      "dir      where the rows live. Omitted, it is `<git common dir>/agent-ledger`, outside every",
+      "         working tree, so no ledger file is ever an untracked stray. HARNESS_LEDGER_DIR",
+      "         overrides it, and HARNESS_AGENT_ID names the actor of a row.",
+      "A chain proves only that the file agrees with itself: whoever can write it can write a",
+      "consistent one. Sign the day's head with a key no agent holds, and check it:",
+      "    node scripts/harness/ledger/head.js --anchor             (HARNESS_LEDGER_ANCHOR_KEY)",
+      "    node scripts/harness/ledger/verify.js --anchors <dir>    (HARNESS_LEDGER_ANCHOR_PUBKEY)",
+      "WITHOUT THIS SECTION no ledger is kept, and a repo that never asked for one loads as before."
+    ],
+    "enabled": false
   }
 }
