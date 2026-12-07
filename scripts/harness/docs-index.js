@@ -18,6 +18,10 @@
                 (<docsRoot>/reference/routing/README.md) between its begin/end markers from
                 .claude/agents/*.md. Everything outside the markers is left byte-identical.
    --self-test  drive the pure parts with literals, including the cases that must come out NO.
+   Writing and --check both print the index's byte size: an agent is told to grep this file, so its
+   growth is a number worth seeing as it happens (docs-lint WARNs past `docs.indexMaxBytes`, and
+   FAILs a `read_when` over `docs.readWhenMaxChars`, which is the cause of it).
+   Required as a module it only exports: nothing is read, written or ended.
    Zero-dep, Node built-ins only.
    Usage: node scripts/harness/docs-index.js [--check] [--agents] [--self-test] */
 const fs = require('node:fs');
@@ -54,6 +58,14 @@ const AGENT_CAP = 40;
 
 const rel = (f) => path.relative(ROOT, f).replace(/\\/g, '/');
 const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '');
+/* The one place a doc's frontmatter is read in here, docs and agent files alike. On a CRLF checkout
+   the shared parser matches each `key: value` line with a regex whose `.` excludes `\r`, so EVERY
+   key fails and the doc's row generates empty: a false INDEX DRIFT on that box and a clean check
+   on every other. Line endings are not content, so they are normalised before the read. */
+const readFm = (text) => parseFrontmatter(String(text == null ? '' : text).replace(/\r\n/g, '\n'));
+/* The size line, from the generated TEXT: bytes, not characters, because bytes are what an agent
+   pays to read. */
+const sizeNote = (n, text) => `${n} live docs, ${Buffer.byteLength(text, 'utf8')} bytes`;
 
 /* Closed work lives in `<docsRoot>/archive` by convention and is DELIBERATELY ABSENT from the
    index: a row here is an invitation to read, and nothing in the archive is live. The doc linter
@@ -128,7 +140,7 @@ function collect(scope) {
       if (f.startsWith(ARCHIVE + '/') || f.startsWith(NOTES + '/') || RESIDUE.test(f) || seen.has(f)) continue;
       seen.add(f);
       if (!fs.existsSync(resolve(f))) continue;
-      const fm = parseFrontmatter(fs.readFileSync(resolve(f), 'utf8')) || {};
+      const fm = readFm(fs.readFileSync(resolve(f), 'utf8')) || {};
       docs.push({ file: f, section: s.title, fm });
     }
   }
@@ -212,7 +224,7 @@ function agentRows() {
   const rows = [], bad = [];
   for (const f of files) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
-    const fm = parseFrontmatter(text) || {};
+    const fm = readFm(text) || {};
     const name = fm.name || path.basename(f, '.md');
     if (!fm.model) bad.push(`.claude/agents/${f}: missing \`model:\``);
     if (!fm.tools) bad.push(`.claude/agents/${f}: missing \`tools:\` — an agent with an unstated tool set is one whose BOUNDS nobody can read`);
@@ -266,6 +278,11 @@ function selfTest() {
   eq('inline list', parseFrontmatter('---\npaths: ["scripts/**", "x.js"]\n---\n').paths, ['scripts/**', 'x.js']);
   eq('quoted scalar keeps colons', parseFrontmatter('---\nread_when: "a: b, c"\n---\n').read_when, 'a: b, c');
   eq('body key is not frontmatter', parseFrontmatter('---\nid: a\n---\nnope: b\n').nope, undefined);
+  eq('CRLF frontmatter reads like LF', readFm('---\r\nid: a-b\r\nstatus: open\r\npaths: ["x.js"]\r\n---\r\n# t\r\n'), { id: 'a-b', status: 'open', paths: ['x.js'] });
+  eq('CRLF: the quoted-colon value survives too', readFm('---\r\nread_when: "a: b, c"\r\n---\r\n').read_when, 'a: b, c');
+  eq('readFm: no text is no frontmatter', [readFm(null), readFm('')], [null, null]);
+  eq('size: the note counts live docs and BYTES', sizeNote(3, 'abcd'), '3 live docs, 4 bytes');
+  eq('size: a multi-byte character is its bytes, not one', sizeNote(1, 'é'), '1 live docs, 2 bytes');
   eq('pipe is escaped for the table', esc('a|b'), 'a\\|b');
   eq('a newline in a cell does not break the row', esc('a\nb'), 'a b');
   eq('empty cell is a hyphen', cell(''), '-');
@@ -308,70 +325,78 @@ function selfTest() {
 }
 
 /* ---------- main ---------- */
-if (args.includes('--self-test')) { selfTest(); process.exit(0); }
+/* A function behind `require.main`, not top-level statements. This file is loaded by other
+   processes (a test, a tool, a `-r` preload), and a load that rewrote the index or ended the
+   process as an import side effect would dirty a tree and kill the caller. */
+function main() {
+  if (args.includes('--self-test')) { selfTest(); process.exit(0); }
 
-const scope = sections(DOCS, TRACKS, dirsIn);
-const docs = collect(scope);
-const generated = render(docs, scope);
-let exit = 0;
+  const scope = sections(DOCS, TRACKS, dirsIn);
+  const docs = collect(scope);
+  const generated = render(docs, scope);
+  let exit = 0;
 
-/* The agent files are validated on --check as well as on --agents: the check that matters is that
-   `--check` FAILS an agent file missing `model:` or `tools:`, because a rule that only fires on
-   the command which REWRITES the block is a rule nobody runs. */
-const { rows: agents, bad: agentsBad } = agentRows();
-if (agentsBad.length && (args.includes('--check') || args.includes('--agents'))) {
-  agentsBad.forEach((b) => console.error('AGENT FILE ' + b));
-  exit = 1;
-}
-
-/* --check is a VERDICT and writes nothing, whatever else is on the command line: with --agents
-   beside it the block used to be rewritten first and judged second, which turned the proof into
-   the fix. */
-if (args.includes('--agents') && !args.includes('--check')) {
-  if (!fs.existsSync(ROUTING)) fatal('no routing doc at ' + ROUTING_REL, 'create ' + ROUTING_REL + ' (templates/docs/reference/routing/README.md is the shape) with a ' + A_BEGIN + ' / ' + A_END + ' pair where the registry belongs.');
-  const text = fs.readFileSync(ROUTING, 'utf8');
-  const i = text.indexOf(A_BEGIN), j = text.indexOf(A_END);
-  if (i < 0 || j < 0) fatal(`${ROUTING_REL} has no ${A_BEGIN} / ${A_END} markers`, 'add both markers where the generated registry belongs; everything outside them is left untouched.');
-  const next = text.slice(0, i) + renderAgents(agents) + text.slice(j + A_END.length);
-  if (next !== text) { fs.writeFileSync(ROUTING, next); console.log(ROUTING_REL + ' registry block rewritten'); }
-  else console.log(ROUTING_REL + ' registry block already current');
-}
-
-if (args.includes('--check')) {
-  /* The verdict form. An INDEX that differs from what the generator produces means either someone
-     edited the generated file or someone added a doc without regenerating; both leave routing
-     pointing at something that is not there. The FIRST differing line is printed, because a diff
-     of two generated tables is unreadable and the first line is where the cause is. */
-  const committed = fs.existsSync(INDEX) ? fs.readFileSync(INDEX, 'utf8') : '';
-  if (committed !== generated) {
-    console.error(`INDEX DRIFT ${rel(INDEX)} differs from the generated index — run \`node scripts/harness/docs-index.js\``);
-    const a = committed.split('\n'), b = generated.split('\n');
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      if (a[i] !== b[i]) {
-        console.error(`  first difference at line ${i + 1}:\n    committed: ${a[i] === undefined ? '<eof>' : a[i]}\n    generated: ${b[i] === undefined ? '<eof>' : b[i]}`);
-        break;
-      }
-    }
-    process.exit(1);
+  /* The agent files are validated on --check as well as on --agents: the check that matters is that
+     `--check` FAILS an agent file missing `model:` or `tools:`, because a rule that only fires on
+     the command which REWRITES the block is a rule nobody runs. */
+  const { rows: agents, bad: agentsBad } = agentRows();
+  if (agentsBad.length && (args.includes('--check') || args.includes('--agents'))) {
+    agentsBad.forEach((b) => console.error('AGENT FILE ' + b));
+    exit = 1;
   }
-  console.log(`docs-index --check: ${rel(INDEX)} matches (${docs.length} live docs)`);
-  /* The registry block is generated too, and it drifts the same two ways: an agent file added,
-     removed or reworded without regenerating, or the block edited by hand. Either leaves the
-     routing doc describing agents that are not the ones on disk. A routing doc that is absent, or
-     has no marker pair, holds no block to drift and is not this check's finding: --agents is the
-     command that refuses those. */
-  const drift = registryDrift(readOrNull(ROUTING), agents);
-  if (drift) {
-    console.error(`REGISTRY DRIFT ${ROUTING_REL} — the agent registry block differs from .claude/agents/*.md — run \`node scripts/harness/docs-index.js --agents\``);
-    console.error(`  first difference at block line ${drift.line}:\n    committed: ${drift.committed}\n    generated: ${drift.generated}`);
-    process.exit(1);
+
+  /* --check is a VERDICT and writes nothing, whatever else is on the command line: with --agents
+     beside it the block used to be rewritten first and judged second, which turned the proof into
+     the fix. */
+  if (args.includes('--agents') && !args.includes('--check')) {
+    if (!fs.existsSync(ROUTING)) fatal('no routing doc at ' + ROUTING_REL, 'create ' + ROUTING_REL + ' (templates/docs/reference/routing/README.md is the shape) with a ' + A_BEGIN + ' / ' + A_END + ' pair where the registry belongs.');
+    const text = fs.readFileSync(ROUTING, 'utf8');
+    const i = text.indexOf(A_BEGIN), j = text.indexOf(A_END);
+    if (i < 0 || j < 0) fatal(`${ROUTING_REL} has no ${A_BEGIN} / ${A_END} markers`, 'add both markers where the generated registry belongs; everything outside them is left untouched.');
+    const next = text.slice(0, i) + renderAgents(agents) + text.slice(j + A_END.length);
+    if (next !== text) { fs.writeFileSync(ROUTING, next); console.log(ROUTING_REL + ' registry block rewritten'); }
+    else console.log(ROUTING_REL + ' registry block already current');
+  }
+
+  if (args.includes('--check')) {
+    /* The verdict form. An INDEX that differs from what the generator produces means either someone
+       edited the generated file or someone added a doc without regenerating; both leave routing
+       pointing at something that is not there. The FIRST differing line is printed, because a diff
+       of two generated tables is unreadable and the first line is where the cause is. */
+    const committed = fs.existsSync(INDEX) ? fs.readFileSync(INDEX, 'utf8') : '';
+    if (committed !== generated) {
+      console.error(`INDEX DRIFT ${rel(INDEX)} differs from the generated index — run \`node scripts/harness/docs-index.js\``);
+      const a = committed.split('\n'), b = generated.split('\n');
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if (a[i] !== b[i]) {
+          console.error(`  first difference at line ${i + 1}:\n    committed: ${a[i] === undefined ? '<eof>' : a[i]}\n    generated: ${b[i] === undefined ? '<eof>' : b[i]}`);
+          break;
+        }
+      }
+      process.exit(1);
+    }
+    console.log(`docs-index --check: ${rel(INDEX)} matches (${docs.length} live docs), ${Buffer.byteLength(generated, 'utf8')} bytes`);
+    /* The registry block is generated too, and it drifts the same two ways: an agent file added,
+       removed or reworded without regenerating, or the block edited by hand. Either leaves the
+       routing doc describing agents that are not the ones on disk. A routing doc that is absent, or
+       has no marker pair, holds no block to drift and is not this check's finding: --agents is the
+       command that refuses those. */
+    const drift = registryDrift(readOrNull(ROUTING), agents);
+    if (drift) {
+      console.error(`REGISTRY DRIFT ${ROUTING_REL} — the agent registry block differs from .claude/agents/*.md — run \`node scripts/harness/docs-index.js --agents\``);
+      console.error(`  first difference at block line ${drift.line}:\n    committed: ${drift.committed}\n    generated: ${drift.generated}`);
+      process.exit(1);
+    }
+    process.exit(exit);
+  }
+
+  if (!args.includes('--agents')) {
+    fs.mkdirSync(path.dirname(INDEX), { recursive: true });
+    fs.writeFileSync(INDEX, generated);
+    console.log(`wrote ${rel(INDEX)} — ${sizeNote(docs.length, generated)}`);
   }
   process.exit(exit);
 }
 
-if (!args.includes('--agents')) {
-  fs.mkdirSync(path.dirname(INDEX), { recursive: true });
-  fs.writeFileSync(INDEX, generated);
-  console.log(`wrote ${rel(INDEX)} — ${docs.length} live docs`);
-}
-process.exit(exit);
+if (require.main === module) main();
+module.exports = { readFm, sizeNote };

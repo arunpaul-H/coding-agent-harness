@@ -11,8 +11,10 @@
    banner · a frozen research or exploration BODY edited after its commit · an import stub that
    carries anything but the import, or has no policy file beside it · a policy file with no stub
    beside it for an enabled tool that needs one, or one that imports another file (rule 12) · an over-long line
-   in the auto-memory index (reported, never a failure of this gate — see rule 10).
-   WARN (exit 0): a stale `last_verified` · a `last_verified` that is not a date · DRIFT: commits
+   in the auto-memory index (reported, never a failure of this gate — see rule 10) · a backticked
+   `path:NN` citation to no file or past its end (14) · a backticked repo path that resolves to
+   nothing (15) · an unresolved git conflict marker (16) · a `read_when` over `docs.readWhenMaxChars` (17).
+   WARN (exit 0): the generated index over `docs.indexMaxBytes` (17) · a stale `last_verified` · a `last_verified` that is not a date · DRIFT: commits
    touched a doc's `paths` after its `last_verified` day (one line instead where the clone is
    shallow; silence outside git) · a plan whose `first_commit` never landed · slop words
    on added lines only. STALENESS NEVER BLOCKS: blocking on it is the exact mechanism behind a
@@ -152,7 +154,7 @@ try {
    its subject lives outside the repo, so on a box without the file it cannot run and declares a
    skip instead. Where the file is there it announces itself like any other rule. Either way it
    is exactly one check in the total; THE COUNT at the bottom says why that has to hold. */
-const TALLIED_RULES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13];
+const TALLIED_RULES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 
 /**
  * Rule 13, the decision: what is wrong with an archived track's README, or null. Pure.
@@ -247,6 +249,95 @@ const UNTRUSTED_BANNER = new RegExp('\\u26A0[\\uFE0F\\uFE0E]?[\\s*_]*UNTRUSTED')
 const declaresExternal = (src) => src != null
   && /\bexternal\b/i.test(Array.isArray(src) ? src.join(' ') : String(src));
 const untrustedBannerMissing = (fm, body) => Boolean(fm) && declaresExternal(fm.source) && !UNTRUSTED_BANNER.test(body);
+
+/* ---------- rules 14 to 17: what a doc points at, and how much room one doc takes ----------
+   Rule 6 reads markdown links and nothing else, so a citation written the way an agent actually
+   writes one, a repo path in a code span, sat outside the whole contract. Both forms below are
+   pure decisions over a body and one resolver, driven by --self-test with literals. */
+const CITED_EXT = 'js|jsx|cjs|mjs|ts|tsx|json|sql|md|html|css|yml|yaml|sh';
+/* Rule 14: a backticked `path.ext:NN` or `path.ext:NN-MM` cites a LINE. It is the one citation form
+   that rots while the citing doc is never touched: a second author inserts lines above the target
+   and the number now points at something else, with nothing red. This checks the file exists and
+   the line is inside it. It does NOT check the line still says what the citing doc claims: an
+   anchor quoted in prose is too speculative to resolve mechanically.
+   `lineCountOf` answers three ways. A NUMBER is the target's line count, `null` is "no reader can
+   follow this", and `Infinity` is "real to git but not readable on this box" (a tracked file this
+   checkout deleted, a gitignored artefact): real, so nothing to fail, and nothing to count a line
+   against either. The same lesson as pathIsReal below: a file that is absent here and correct on
+   every other box must not make the gate disagree with itself between boxes. */
+const CITATION = new RegExp('`([A-Za-z0-9_\\-./]+\\.(?:' + CITED_EXT + ')):(\\d+)(?:-(\\d+))?`', 'g');
+/* The lines of a body with every fenced line (the fences and what they hold) blanked, line-aligned
+   so a finding's number still opens the file. A citation SHOWN inside a fence is an example, not a
+   claim. Same toggle as the prose pass in lint(). */
+function unfencedLines(body) {
+  let inFence = false;
+  return String(body == null ? '' : body).split('\n').map((l) => {
+    if (/^\s*```/.test(l)) { inFence = !inFence; return ''; }
+    return inFence ? '' : l;
+  });
+}
+/* `keepFences`: a handoff's "paste this into a new chat" block sits wholly inside a fence and is an
+   instruction a reader acts on, so its citations are claims there. */
+function citationFindings(body, lineCountOf, keepFences) {
+  const out = [];
+  const lines = keepFences ? String(body == null ? '' : body).split('\n') : unfencedLines(body);
+  for (const [i, line] of lines.entries()) {
+    for (const m of line.matchAll(CITATION)) {
+      const n = lineCountOf(m[1]);
+      const last = Number(m[3] || m[2]); // the END of a range is the one that can fall off the file
+      if (n == null) out.push({ line: i + 1, dead: true, msg: `citation \`${m[1]}:${m[2]}\` resolves to no file` });
+      else if (last > n) out.push({ line: i + 1, msg: `citation \`${m[1]}:${m[2]}${m[3] ? '-' + m[3] : ''}\` is past the end of a ${n}-line file` });
+    }
+  }
+  return out;
+}
+/* Rule 15: a backticked repo path with no `:NN` resolves. The same class as rule 14 with the number
+   left off, and neither rule 6 (links only) nor rule 14 (needs a `:NN`) reads it.
+   NARROW ON PURPOSE. A span is judged only when the WHOLE span is one path: a slash, a known
+   extension, and nothing a placeholder or glob is made of (`<id>`, `*`, `{a,b}` and an ellipsis all
+   fall outside the charset, as does a colon, so `path:NN` and a URL are never this rule's). A bare
+   name with no slash names no place and is not judged. Fenced lines are examples and are skipped. */
+const PATH_SPAN = new RegExp('`((?:\\.{1,2}/)?[A-Za-z0-9_\\-.]+(?:/[A-Za-z0-9_\\-.]+)+\\.(?:' + CITED_EXT + '))`', 'g');
+function pathCitationFindings(body, real) {
+  const out = [];
+  for (const [i, line] of unfencedLines(body).entries()) {
+    const seen = new Set();
+    for (const m of line.matchAll(PATH_SPAN)) {
+      if (seen.has(m[1])) continue;
+      seen.add(m[1]);
+      if (!real(m[1])) out.push({ line: i + 1, dead: true, msg: `path \`${m[1]}\` resolves to no file` });
+    }
+  }
+  return out;
+}
+/* WHICH docs rule 15 judges. A reference doc, the index and an instruction file say what IS; a
+   traps file anchors a trap to present code. A track plan or a status row names a file once built
+   and since deleted, or not yet written, and a dead path there is history or intent, not a stale
+   claim. `tracksDir` is the configured one, never a literal. */
+const pathRuleApplies = (f, fm, tracksDir) => !f.startsWith(String(tracksDir).replace(/\/+$/, '') + '/')
+  || /\/traps\.md$/.test(f) || Boolean(fm && fm.kind === 'traps');
+
+/* Rule 16: the lines git writes around a conflict, the opening and closing ones only (a bare run of
+   `=` is a setext heading). The runs are COUNTED, never typed, so no line of this file, and no doc
+   that quotes it, can look like one. */
+const CONFLICT_MARKER = /^(?:<{7}|>{7}) /;
+const conflictLines = (text) => String(text == null ? '' : text).split('\n').flatMap((l, i) => (CONFLICT_MARKER.test(l) ? [i + 1] : []));
+
+/* Rule 17. The generated index is built from one line per doc, `read_when`, and an agent is told to
+   GREP it. When those cells grew into paragraph-long changelogs the index passed 100 KB and one
+   row exceeded 1,500 characters: a grep returned a wall and the index stopped routing. So the cell
+   is capped, as a failure of the doc that wrote it, and the file's total size is watched, as a
+   warning: the total grows by documents, which no author can shorten. */
+function readWhenFinding(fm, max) {
+  if (!fm || fm.read_when == null) return null;
+  const v = Array.isArray(fm.read_when) ? fm.read_when.join(', ') : String(fm.read_when);
+  return v.length > max
+    ? `read_when is ${v.length} chars > ${max} (docs.readWhenMaxChars): one trigger line the index can scan, the detail belongs in the doc body`
+    : null;
+}
+const indexSizeFinding = (bytes, max) => (bytes > max
+  ? `the generated index is ${bytes} bytes > ${max} (docs.indexMaxBytes): an agent greps it, so shorten the longest read_when cells or archive closed docs`
+  : null);
 
 /* ---------- rule 9's two other warnings: an unreadable date, and DRIFT ----------
    Staleness asks the clock, and the clock knows nothing about the code. Drift asks git: did a file
@@ -411,6 +502,38 @@ function inScope() {
 
 const git = (...a) => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' });
 
+/* Does a path exist with EXACTLY this case? Windows and macOS resolve `docs/index.md` to
+   `docs/INDEX.md`; Linux does not. `fs.existsSync` therefore passed here a link or citation that CI
+   then failed, a red the author could neither see nor reproduce. So walk the path below `base` one
+   segment at a time against the parent's real names. Pure over `list(dir)` (a Set of names, or null
+   for an unreadable directory) so --self-test drives it with literals; the live lister below is
+   memoised per directory. */
+function caseExactUnder(base, relPath, list) {
+  let dir = base;
+  for (const seg of String(relPath).split(/[\\/]/).filter((s) => s && s !== '.')) {
+    const names = list(dir);
+    if (!names || !names.has(seg)) return false;
+    dir = path.join(dir, seg);
+  }
+  return true;
+}
+const dirNames = new Map();
+const listDir = (dir) => {
+  if (!dirNames.has(dir)) {
+    let names = null;
+    try { names = new Set(fs.readdirSync(dir)); } catch { names = null; }
+    dirNames.set(dir, names);
+  }
+  return dirNames.get(dir);
+};
+/* An absolute path exists, case-exact below ROOT. Outside the repo the OS answers: ROOT's own
+   spelling is whatever the caller's cwd had, so walking above it would judge the box, not the doc. */
+function existsExact(abs) {
+  const r = path.relative(ROOT, abs);
+  if (r === '..' || r.startsWith('..' + path.sep) || path.isAbsolute(r)) return fs.existsSync(abs);
+  return caseExactUnder(ROOT, r, listDir);
+}
+
 /**
  * Is a cited path REAL? `fs.existsSync` alone cannot tell a trap that cites nothing from one that
  * cites a file this repo deliberately gitignores, and the difference is a whole class of false
@@ -435,7 +558,7 @@ const realPath = new Map();
 let tracked = null;
 function pathIsReal(p) {
   if (realPath.has(p)) return realPath.get(p);
-  let real = fs.existsSync(resolve(p));
+  let real = existsExact(resolve(p));
   if (!real) {
     if (tracked === null) {
       const ls = git('ls-files', '-z');
@@ -446,6 +569,28 @@ function pathIsReal(p) {
   }
   realPath.set(p, real);
   return real;
+}
+
+/* The resolver rule 14 runs with. Two forms are in use and both are legal: the path from the repo
+   root, and the path from the citing doc's own folder (`plan.md:30` written inside a track).
+   Memoised on the absolute path: a line count costs a read, and one target is cited many times. */
+const lineCounts = new Map();
+function citedLineCount(cited, fromAbs) {
+  for (const abs of [path.join(ROOT, cited), path.resolve(path.dirname(fromAbs), cited)]) {
+    if (!lineCounts.has(abs)) {
+      let n = null;
+      try {
+        if (!existsExact(abs)) throw new Error('no such file, case-exact'); // readFileSync ignores case on Windows
+        const t = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+        n = t.split('\n').length - (t.endsWith('\n') ? 1 : 0); // rule 1's count, so the two agree
+      } catch { n = null; } // absent, or a directory: not something a line number can point into
+      lineCounts.set(abs, n);
+    }
+    if (lineCounts.get(abs) !== null) return lineCounts.get(abs);
+  }
+  // Unreadable here but tracked or deliberately ignored: followable, and there is no count to judge
+  // the line against.
+  return pathIsReal(cited) ? Infinity : null;
 }
 
 /* ---------- the sweep ---------- */
@@ -511,6 +656,23 @@ function lint() {
           with scripts/harness/split-doc.js, which cannot lose a line. */
     const cap = capFor(f);
     if (!frozenEvidence(f, fm) && lines > cap) softenable(f, `${lines} lines > cap ${cap}`);
+
+    applied(16);
+    /* 16. NO CONFLICT MARKER SURVIVES A MERGE. The RAW text, fences included, because git writes
+           them anywhere; and BEFORE rule 2, whose `continue` would skip a doc whose frontmatter a
+           marker broke (that doc then reports the marker and not only "no frontmatter"). */
+    for (const n of conflictLines(text)) fail(f, `line ${n}: unresolved git conflict marker`);
+
+    applied(17);
+    /* 17. THE `read_when` CAP, for every doc that earns a row in the index (and the prose tree's
+           own frontmatter is graded the same way, so a doc the index skips for being split residue
+           is no exception). Frozen evidence is NOT exempt: only its BODY is frozen, its
+           frontmatter may change, and its row is in the index like any other. The index SIZE
+           warning is the other half of this rule and is made once, after the sweep. */
+    if (needFrontmatter(f)) {
+      const wide = readWhenFinding(fm, CFG.docs.readWhenMaxChars);
+      if (wide) fail(f, wide);
+    }
 
     applied(2);
     // 2. frontmatter: fields, enums, unique id, the receipt
@@ -584,7 +746,7 @@ function lint() {
     if (!historyExempt(f)) {
       for (const m of body.matchAll(/\]\((?!https?:|#)([^)#\s]+\.md)(#[^)\s]*)?\)/g)) {
         const target = path.resolve(path.dirname(abs), m[1]);
-        if (!fs.existsSync(target)) softenable(f, `dead link ${m[1]}`);
+        if (!existsExact(target)) softenable(f, `dead link ${m[1]}`);
       }
     }
     const own = headingNums(text);
@@ -593,7 +755,7 @@ function lint() {
        whose path ends with the token, so `DOC-STANDARD.md` written without its folder still
        resolves. */
     const findDoc = (tok) => {
-      const direct = [path.resolve(path.dirname(abs), tok), resolve(tok)].find(fs.existsSync);
+      const direct = [path.resolve(path.dirname(abs), tok), resolve(tok)].find(existsExact);
       if (direct) return direct;
       const hit = allDocs.find((d) => d === tok || d.endsWith('/' + tok));
       return hit ? resolve(hit) : null;
@@ -608,7 +770,7 @@ function lint() {
       for (const m of body.matchAll(/([A-Za-z0-9_\-./]+\.md|[A-Za-z0-9_\-.]+\/[A-Za-z0-9_\-./]*\/)[^\n§]{0,20}§\s*(\d+)/g)) {
         const named = m[1];
         const dir = named.endsWith('/')
-          ? (fs.existsSync(resolve(named)) ? resolve(named) : null)
+          ? (existsExact(resolve(named)) ? resolve(named) : null)
           : (findDoc(named) ? path.dirname(findDoc(named)) : null);
         if (!dir || !folderHas(dir, m[2])) softenable(f, `\`${named} §${m[2]}\` resolves to no heading`);
       }
@@ -621,7 +783,10 @@ function lint() {
 
     applied(7);
     /* 7. EVERY traps line must cite a path that resolves TODAY. A trap you cannot check is a
-          rumour, and a rumour in a traps file is read as a constraint by every session after. */
+          rumour, and a rumour in a traps file is read as a constraint by every session after.
+          `trapDead` holds the body lines this rule failed: rules 14 and 15 judge the same spans,
+          and one cause is one finding. */
+    const trapDead = new Set();
     if (/\/traps\.md$/.test(f) || (fm && fm.kind === 'traps')) {
       // Read the RAW line: stripCode() removes the very code span this check looks for. ANY cited
       // path that resolves anchors the trap — the first one cited need not be the anchor.
@@ -631,6 +796,7 @@ function lint() {
         // pathIsReal, not existsSync: a path this repo deliberately gitignores is real and absent,
         // and telling that apart from a citation nobody can follow is the whole point.
         if (!cites.some(pathIsReal)) {
+          trapDead.add(i + 1);
           fail(f, `line ${fmOffset + i + 1}: no cited path resolves${cites.length ? ` (tried ${cites.slice(0, 3).map((c) => '`' + c + '`').join(', ')})` : ' — the trap cites none'}`);
         }
       }
@@ -686,6 +852,31 @@ function lint() {
       }
     }
 
+    applied(14);
+    /* 14. A backticked `path.ext:NN` CITATION resolves, and NN is a line the file has. The RAW body,
+           for the reason rules 6 and 7 read it: stripCode() eats the very code span this keys on.
+           Frozen evidence is exempt by the shared predicate, like the caps and the figures: a dated
+           finding cites the tree as it stood that day and may not be edited to keep up. */
+    if (!frozenEvidence(f, fm)) {
+      for (const c of citationFindings(body, (p) => citedLineCount(p, abs), Boolean(fm && fm.kind === 'handoff'))) {
+        if (!(c.dead && trapDead.has(c.line))) fail(f, `line ${fmOffset + c.line}: ${c.msg}`);
+      }
+    }
+
+    applied(15);
+    /* 15. A backticked repo PATH with no `:NN` resolves: from the root or from the citing doc's own
+           folder (rule 14's two forms), or real to git, or deliberately ignored. Same exemption as
+           14, and only the docs that say what IS (pathRuleApplies).
+           THE GENERATED INDEX IS REAL BEFORE IT EXISTS: the policy file names it as the map, and a
+           fresh install lints that file before the first `docs-index.js` run has written one. Only
+           the index's own exact path is excused; a wrong-case spelling of it still fails. */
+    if (!frozenEvidence(f, fm) && pathRuleApplies(f, fm, TRACKS)) {
+      const real = (p) => p === INDEX_FILE || pathIsReal(p.replace(/^\.\//, '')) || existsExact(path.resolve(path.dirname(abs), p));
+      for (const c of pathCitationFindings(body, real)) {
+        if (!(c.dead && trapDead.has(c.line))) fail(f, `line ${fmOffset + c.line}: ${c.msg}`);
+      }
+    }
+
     applied(9);
     /* 9. STALENESS — WARN only, deliberately and permanently. See the header: a doc going red
           because a date passed says nothing about whether what it describes changed, and the
@@ -713,6 +904,14 @@ function lint() {
       const found = git('log', '--oneline', '-F', '--grep', fm.first_commit, '-i');
       if (found.status === 0 && !found.stdout.trim()) soft(f, `first_commit "${fm.first_commit}" is not in git log yet`);
     }
+  }
+  /* Rule 17's other half: the generated index's SIZE, a warning and never a failure. No applied()
+     of its own, like rule 9's warnings: a figure that moved the gate total would be a file growing.
+     Measured after LF normalisation, so a CRLF checkout and Linux CI warn alike. */
+  const indexText = readOrNull(resolve(INDEX_FILE));
+  if (indexText != null) {
+    const big = indexSizeFinding(Buffer.byteLength(indexText.replace(/\r\n/g, '\n'), 'utf8'), CFG.docs.indexMaxBytes);
+    if (big) soft(INDEX_FILE, big);
   }
   // ONE line for the run, not one per doc: the fact is about the clone, and the fix is one command.
   if (shallowDocs) soft('docs-lint', shallowNote(shallowDocs));
@@ -956,6 +1155,70 @@ function selfTest() {
   eq('archive: ...and a whole one is not failed on a check that cannot run', archiveFinding('t', closed, null), null);
   eq('archive: closed work with no frontmatter owes nothing', archiveFinding('old', null, rc), null);
   eq('archive: nor does a doc that is not a track', archiveFinding('old', { kind: 'reference', status: 'open' }, rc), null);
+  // Rule 14, from literals. `lines` stands in for the resolver: a number is a line count, null is no
+  // file, Infinity is real to git and unreadable here.
+  const lines = (p) => ({ 'docs/a.md': 100, 'src/x.js': 40, 'docs/ignored.md': Infinity })[p] ?? null;
+  eq('citation: a line inside the file passes', citationFindings('see `docs/a.md:70` for it\n', lines), []);
+  eq('citation: a range inside the file passes', citationFindings('see `docs/a.md:70-80`\n', lines), []);
+  eq('citation: the last line is inside the file', citationFindings('see `docs/a.md:100`\n', lines), []);
+  eq('citation: a file that resolves to nothing is named', citationFindings('see `docs/gone.md:3`\n', lines).length, 1);
+  eq('citation: a line past the end is named', citationFindings('see `docs/a.md:101`\n', lines).length, 1);
+  eq('citation: a range ENDING past the end is named', citationFindings('see `docs/a.md:95-120`\n', lines).length, 1);
+  eq('citation: the finding names the line it sits on', citationFindings('x\ny\nsee `docs/a.md:101`\n', lines)[0].line, 3);
+  eq('citation: any known extension is judged, source files included', citationFindings('`src/x.js:41` `src/x.js:40`\n', lines).length, 1);
+  eq('citation: an unknown extension is not a citation', citationFindings('`docs/gone.bin:3`\n', lines), []);
+  eq('citation: a path with no line number is not this rule', citationFindings('see `docs/gone.md`\n', lines), []);
+  eq('citation: outside backticks it is prose', citationFindings('see docs/gone.md:3\n', lines), []);
+  eq('citation: a dead one inside a fence is an example, not a claim', citationFindings('```\nsee `docs/gone.md:3`\n```\n', lines), []);
+  eq('citation: after a fence closes the rule is live again, on the right line', citationFindings('```\nx\n```\nsee `docs/a.md:101`\n', lines).map((c) => c.line), [4]);
+  eq('citation: in a handoff a fenced one is still judged (keepFences)', citationFindings('```\n`docs/a.md:101`\n```\n', lines, true).map((c) => c.line), [2]);
+  eq('citation: real to git but unreadable here decides nothing', citationFindings('`docs/ignored.md:900`\n', lines), []);
+  // Rule 15.
+  const real = (p) => ['docs/a.md', 'src/x.js'].includes(p);
+  eq('path: a real path passes', pathCitationFindings('see `docs/a.md` and `src/x.js`\n', real), []);
+  eq('path: a dead path is named, on its line', pathCitationFindings('x\nsee `docs/gone.md`\n', real).map((c) => c.line), [2]);
+  eq('path: the finding names the path', /`docs\/gone\.md`/.test(pathCitationFindings('`docs/gone.md`\n', real)[0].msg), true);
+  eq('path: one with a :NN is rule 14\'s, not this rule\'s', pathCitationFindings('`docs/gone.md:3`\n', real), []);
+  eq('path: a dead one inside a fence is an example', pathCitationFindings('```\n`docs/gone.md`\n```\n', real), []);
+  eq('path: a bare name with no slash names no place', pathCitationFindings('`gone.js`\n', real), []);
+  eq('path: a placeholder or a glob is not a path', pathCitationFindings('`docs/<id>/gone.md` `docs/*/gone.md` `docs/{a,b}/gone.md` `docs/\u2026/gone.md`\n', real), []);
+  eq('path: a URL is not a repo path', pathCitationFindings('`https://example.com/a/gone.md`\n', real), []);
+  eq('path: prose outside backticks is prose', pathCitationFindings('see docs/gone.md here\n', real), []);
+  eq('path: an extension this rule does not know is not judged', pathCitationFindings('`docs/gone.bin`\n', real), []);
+  eq('path: a repeat on one line is one finding', pathCitationFindings('`docs/gone.md` and `docs/gone.md`\n', real).length, 1);
+  eq('path: a ./ prefix is stripped by the caller, and a ../ one is judged as written', pathCitationFindings('`./docs/gone.md` `../x/gone.md`\n', real).length, 2);
+  // WHICH docs rule 15 judges: the configured tracks directory, not a literal.
+  eq('scope: a reference doc says what IS', pathRuleApplies('docs/reference/x.md', { kind: 'reference' }, 'docs/tracks'), true);
+  eq('scope: an instruction file says what IS', pathRuleApplies('AGENTS.md', null, 'docs/tracks'), true);
+  eq('scope: a track plan names intent and history, so it is not judged', pathRuleApplies('docs/tracks/a/plan.md', { kind: 'plan' }, 'docs/tracks'), false);
+  eq('scope: a traps file anchors present code, so it IS judged', pathRuleApplies('docs/tracks/a/traps.md', { kind: 'traps' }, 'docs/tracks'), true);
+  eq('scope: a traps doc by kind, wherever it sits', pathRuleApplies('docs/tracks/a/notes.md', { kind: 'traps' }, 'docs/tracks'), true);
+  eq('scope: a tracks dir configured elsewhere is the one exempted', [pathRuleApplies('work/a/plan.md', { kind: 'plan' }, 'work/'), pathRuleApplies('docs/tracks/a/plan.md', { kind: 'plan' }, 'work')], [false, true]);
+  // Case-exact existence. The lister is a literal; a case-wrong path must be refused.
+  const names = (d) => ({ R: new Set(['docs', 'a.md']), [path.join('R', 'docs')]: new Set(['INDEX.md']) })[d] || null;
+  eq('case: the exact-case path exists', caseExactUnder('R', 'docs/INDEX.md', names), true);
+  eq('case: a file whose case differs does not', caseExactUnder('R', 'docs/index.md', names), false);
+  eq('case: a directory whose case differs does not', caseExactUnder('R', 'Docs/INDEX.md', names), false);
+  eq('case: a ./ segment is skipped, not judged', caseExactUnder('R', './docs/INDEX.md', names), true);
+  eq('case: an unreadable directory holds nothing', caseExactUnder('R', 'nope/x.md', names), false);
+  const cfgName = path.basename(CFG.configFile);
+  const flip = cfgName.replace(/[a-z]/gi, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+  eq('case: live, the config file is found by its own spelling and not by a flipped one', [existsExact(path.join(ROOT, cfgName)), existsExact(path.join(ROOT, flip))], [true, false]);
+  eq('case: live, a path above the repo is the OS\'s to answer', existsExact(path.dirname(ROOT)), true);
+  // Rule 16. The markers are built from counted runs, so nothing here can be mistaken for one.
+  const OPEN = '<'.repeat(7), CLOSE = '>'.repeat(7), MID = '='.repeat(7);
+  eq('conflict: both ends are named by line', conflictLines(`a\n${OPEN} HEAD\nb\n${MID}\nc\n${CLOSE} theirs\n`), [2, 6]);
+  eq('conflict: a setext underline is not one', conflictLines('Title\n' + MID + '\n'), []);
+  eq('conflict: nor a marker quoted mid-line', conflictLines(`see ${OPEN} HEAD\n  ${CLOSE} theirs\n`), []);
+  eq('conflict: nor a longer run, or a run with no space', conflictLines(`${OPEN}< x\n${CLOSE}x\n`), []);
+  eq('conflict: no text is none', conflictLines(null), []);
+  // Rule 17.
+  eq('read_when: one at the cap passes', readWhenFinding({ read_when: 'x'.repeat(240) }, 240), null);
+  eq('read_when: one past the cap is named, with both figures and the key', /^read_when is 241 chars > 240 \(docs\.readWhenMaxChars\)/.test(readWhenFinding({ read_when: 'x'.repeat(241) }, 240)), true);
+  eq('read_when: the cap is the config\'s, not a literal', [readWhenFinding({ read_when: 'x'.repeat(50) }, 40) !== null, readWhenFinding({ read_when: 'x'.repeat(50) }, 60)], [true, null]);
+  eq('read_when: a list value is measured joined', readWhenFinding({ read_when: ['x'.repeat(30), 'y'.repeat(30)] }, 40) !== null, true);
+  eq('read_when: an absent one is rule 2\'s finding, not this rule\'s', [readWhenFinding({}, 10), readWhenFinding(null, 10)], [null, null]);
+  eq('index size: at the ceiling passes, past it is named', [indexSizeFinding(40000, 40000), /^the generated index is 40001 bytes > 40000 \(docs\.indexMaxBytes\)/.test(indexSizeFinding(40001, 40000))], [null, true]);
   eq('rules: a full sweep leaves nothing unapplied', rulesNotApplied([1, 2, 3], new Set([1, 2, 3])), []);
   eq('rules: a deleted call site is named', rulesNotApplied([1, 2, 3], new Set([1, 3])), [2]);
   eq('rules: an untallied rule that ran is not a finding', rulesNotApplied([1, 2], new Set([1, 2, 10])), []);

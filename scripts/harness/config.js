@@ -106,6 +106,11 @@ const DEFAULTS = {
     // the size of a pointer. `subtreeAgentsMd` caps a per-directory AGENTS.md.
     caps: { 'AGENTS.md': 80, 'CLAUDE.md': 5, subtreeAgentsMd: 50, default: 150 },
     exemptDirs: [],
+    // The index is what an agent is told to grep. A `read_when` that grows into a changelog makes
+    // the index a wall of text that routes nothing, so the cell is capped (a failure of the doc)
+    // and the file's total size is watched (a warning: it grows by documents, not by one author).
+    readWhenMaxChars: 240,
+    indexMaxBytes: 40000,
   },
   context: { budgetFile: 'scripts/harness/context-budget.json' },
   // Which coding agents this repo is wired for. The ids are rows of the registry,
@@ -317,6 +322,9 @@ function validate(cfg) {
       if (!isPosInt(cfg.docs.caps[k])) errs.push('docs.caps.' + k + ' must be a positive integer number of lines (got ' + JSON.stringify(cfg.docs.caps[k]) + ')');
     }
     requireStrArray(cfg.docs.exemptDirs, 'docs.exemptDirs', errs);
+    // Siblings of `caps`, not members of it: the caps loop above reads every key as a line count.
+    if (!isPosInt(cfg.docs.readWhenMaxChars)) errs.push('docs.readWhenMaxChars must be a positive integer number of characters (got ' + JSON.stringify(cfg.docs.readWhenMaxChars) + ')');
+    if (!isPosInt(cfg.docs.indexMaxBytes)) errs.push('docs.indexMaxBytes must be a positive integer number of bytes (got ' + JSON.stringify(cfg.docs.indexMaxBytes) + ')');
   }
 
   if (!isPlain(cfg.context)) errs.push('`context` must be an object');
@@ -584,6 +592,18 @@ function selfTest() {
     ok('a fractional cap is rejected', /docs\.caps\.default must be a positive integer/.test(String((err() || {}).message)));
     write(Object.assign({}, minimal, { docs: { caps: { default: 150 } } }));
     eq('a positive cap is accepted', fresh().docs.caps.default, 150);
+    // The two index limits default, validate like a cap, and are not read as caps.
+    write(minimal);
+    eq('the read_when cap defaults', fresh().docs.readWhenMaxChars, 240);
+    eq('the index size ceiling defaults', fresh().docs.indexMaxBytes, 40000);
+    for (const [key, bad] of [['readWhenMaxChars', 0], ['readWhenMaxChars', 12.5], ['readWhenMaxChars', '240'], ['indexMaxBytes', -1], ['indexMaxBytes', 1.5]]) {
+      write(Object.assign({}, minimal, { docs: { [key]: bad } }));
+      ok('docs.' + key + ' of ' + JSON.stringify(bad) + ' is rejected', new RegExp('docs[.]' + key + ' must be a positive integer').test(String((err() || {}).message)));
+    }
+    write(Object.assign({}, minimal, { docs: { readWhenMaxChars: 80, indexMaxBytes: 9000 } }));
+    eq('a stated read_when cap and index ceiling are kept', [fresh().docs.readWhenMaxChars, fresh().docs.indexMaxBytes], [80, 9000]);
+    write(Object.assign({}, minimal, { docs: { readWhenMaxChars: 80 } }));
+    eq('stating one leaves the other at its default, and the caps untouched', [fresh().docs.indexMaxBytes, fresh().docs.caps.default], [40000, 150]);
 
     write(Object.assign({}, minimal, { env: { openCarveOuts: [{ path: '.env.local', why: 'local run' }] } }));
     ok('an undated carve-out is rejected', /\.until must be a YYYY-MM-DD expiry/.test(String((err() || {}).message)));

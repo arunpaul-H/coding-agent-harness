@@ -223,6 +223,18 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "default": []
+        },
+        "readWhenMaxChars": {
+          "description": "The longest `read_when` a doc may carry, in characters. The generated index is built from that one line and an agent is told to grep the index, so a line that grows into a changelog turns every lookup into a wall of text that routes nothing. A doc over it fails the doc linter, frozen research included, because those rows are indexed too. A positive integer.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 240
+        },
+        "indexMaxBytes": {
+          "description": "The size, in bytes, past which the doc linter WARNS that the generated index is too large to route. A warning and never a failure: the index grows by documents, which no author can shorten. A positive integer.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 40000
         }
       }
     },

@@ -224,6 +224,13 @@
       "            quoting a stale total is the failure the figure rule exists for, and listing it",
       "            would switch that rule off exactly there. A research file needs no entry: it is",
       "            exempt by its own `kind`.",
+      "readWhenMaxChars  the longest `read_when` a doc may carry, in characters. The generated index is",
+      "            built from that one line, and an agent is told to grep the index: a line that",
+      "            grows into a changelog turns every lookup into a wall of text that routes nothing.",
+      "            A doc over it fails, frozen research included, because those rows are indexed.",
+      "            Default 240.",
+      "indexMaxBytes  a size at which the lint WARNS about the generated index (never fails: the",
+      "            index grows by documents, which no author can shorten). Default 40000.",
       "WITHOUT THIS SECTION there is no ceiling on always-on context, and the file every session",
       "loads grows until it crowds out the work."
     ],
@@ -233,7 +240,9 @@
       "subtreeAgentsMd": 50,
       "default": 150
     },
-    "exemptDirs": ["docs/archive", "docs/explorations"]
+    "exemptDirs": ["docs/archive", "docs/explorations"],
+    "readWhenMaxChars": 240,
+    "indexMaxBytes": 40000
   },
 
   "context": {

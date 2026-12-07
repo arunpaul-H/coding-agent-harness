@@ -1214,6 +1214,354 @@ describe('docs-lint — the auto-memory index: reported, never in the verdict, e
 });
 
 /* ============================================================ */
+describe('docs-lint — a backticked `path.ext:NN` citation names a file with that line (rule 14)', SUITE, () => {
+  /* Rule 6 reads markdown links only, so a citation written the way an agent writes one, a path in a
+     code span, was outside the contract; a second author inserts lines above the target and the
+     number points at something else with nothing red. Each case is driven both ways. */
+  const THING = 'docs/reference/thing.md';
+  const cite = (id, body) => ({ ['docs/reference/' + id + '.md']: ref(id, '# ' + id + '\n\n' + body + '\n') });
+  const lineCount = (s) => s.read(THING).split('\n').length - 1; // the file ends in a newline
+
+  test('a line inside the file passes, a line past its end fails and names the line it sits on', async () => {
+    await withSandbox({}, async (s) => {
+      const n = lineCount(s);
+      s.put('docs/reference/c.md', ref('c', '# c\n\nsee `' + THING + ':' + n + '` here.\n'));
+      assertGreen(await s.lint());
+      s.put('docs/reference/c.md', ref('c', '# c\n\nsee `' + THING + ':' + (n + 1) + '` here.\n'));
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/c.md', new RegExp('line 10: citation `' + THING.replace(/\./g, '\\.') + ':' + (n + 1) + '` is past the end of a ' + n + '-line file'));
+      assert.strictEqual(r.fails.length, 1, r.out);
+    });
+  });
+
+  test('a range is judged by where it ENDS, and a source file is judged like a doc', async () => {
+    await withSandbox({ files: cite('c', 'a `src/real.js:1` and `' + THING + ':2-3`.') }, async (s) => {
+      assertGreen(await s.lint());
+      s.put('docs/reference/c.md', ref('c', '# c\n\nrange `' + THING + ':5-999`.\n'));
+      assertRed(await s.lint(), 'docs/reference/c.md', /is past the end/);
+      s.put('docs/reference/c.md', ref('c', '# c\n\nsrc `src/real.js:2`.\n'));
+      assertRed(await s.lint(), 'docs/reference/c.md', /citation `src\/real\.js:2` is past the end of a 1-line file/);
+    });
+  });
+
+  test('a file that is not there fails, from the root or from the citing doc\'s own folder alike', async () => {
+    await withSandbox({ files: cite('c', 'see `docs/reference/nowhere.md:3` and `thing.md:2`.') }, async (s) => {
+      // `thing.md:2` resolves from the citing doc's folder; `nowhere.md` resolves from nowhere.
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/c.md', /citation `docs\/reference\/nowhere\.md:3` resolves to no file/);
+      assert.strictEqual(r.fails.length, 1, 'the folder-relative citation that DOES resolve was failed too:\n' + r.out);
+    });
+  });
+
+  test('what is not a claim is not judged: a fenced example, an unknown extension, prose, a bare path', async () => {
+    const body = ['```', 'see `docs/reference/nowhere.md:3`', '```', 'also `docs/gone.bin:3` and docs/gone.md:3 and `gone.md`'].join('\n');
+    await withSandbox({ files: cite('c', body) }, async (s) => {
+      const r = await s.lint();
+      assert.doesNotMatch(r.out, /citation `/, r.out);
+    });
+  });
+
+  test('a handoff keeps its fences: the paste-into-a-new-chat block is an instruction, so its citations are claims', async () => {
+    const block = HANDOFF_BLOCK + '\n```\nRead `src/real.js:999` first.\n```\n';
+    await withSandbox({ files: { 'docs/tracks/alpha/handoff.md': handoffDoc(block) } }, async (s) => {
+      assertRed(await s.lint(), 'docs/tracks/alpha/handoff.md', /citation `src\/real\.js:999` is past the end/);
+    });
+  });
+
+  test('frozen evidence cites the tree as it stood that day and is not judged', async () => {
+    await withSandbox({ files: { [RESEARCH]: doc(RESEARCH_FM, '# Baseline\n\nCited `src/gone.js:40` and `src/real.js:900`.\n') } }, async (s) => {
+      assertGreen(await s.lint());
+    });
+  });
+
+  test('a file real to git but absent from this checkout decides nothing; its count cannot be known', async () => {
+    await withSandbox({ files: Object.assign({ 'src/deleted.js': '// tracked, then removed\n' }, cite('c', 'see `src/deleted.js:900` and `out.json:4`.')) }, async (s) => {
+      fs.rmSync(s.abs('src/deleted.js'));
+      assertGreen(await s.lint());
+    });
+  });
+
+  test('the case must match exactly: Windows and macOS resolve a wrong-case name, Linux CI does not', async () => {
+    await withSandbox({ files: cite('c', 'see `docs/reference/Thing.md:1`.') }, async (s) => {
+      assertRed(await s.lint(), 'docs/reference/c.md', /citation `docs\/reference\/Thing\.md:1` resolves to no file/);
+    });
+  });
+
+  test('a trap line is failed ONCE for a dead citation: rule 7 already named the cause', async () => {
+    await withSandbox({ files: { 'docs/tracks/alpha/traps.md': trapsDoc(['- AL-01 gone. Anchor: `src/no-such-file.js:7`']) } }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/tracks/alpha/traps.md', /no cited path resolves/);
+      assert.strictEqual(r.fails.length, 1, r.out);
+    });
+  });
+
+  test('a line that falls off a file is still named in a traps doc whose line resolves', async () => {
+    await withSandbox({ files: { 'docs/tracks/alpha/traps.md': trapsDoc(['- AL-01 moved. Anchor: `src/real.js:50`']) } }, async (s) => {
+      assertRed(await s.lint(), 'docs/tracks/alpha/traps.md', /citation `src\/real\.js:50` is past the end of a 1-line file/);
+    });
+  });
+});
+
+/* ============================================================ */
+describe('docs-lint — a backticked repo path with no line number resolves (rule 15)', SUITE, () => {
+  const refDoc = (body) => ({ 'docs/reference/p.md': ref('p', '# p\n\n' + body + '\n') });
+
+  test('a dead path fails and names its line; a live one, from the root or the doc\'s folder, passes', async () => {
+    const files = Object.assign({ 'docs/reference/sub/y.md': ref('y') }, refDoc('Live `src/real.js` and `docs/reference/thing.md` and, from this folder, `sub/y.md`.'));
+    await withSandbox({ files }, async (s) => {
+      assertGreen(await s.lint());
+      s.put('docs/reference/p.md', ref('p', '# p\n\nGone: `docs/reference/nowhere.md`.\n'));
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/p.md', /line 10: path `docs\/reference\/nowhere\.md` resolves to no file/);
+      assert.strictEqual(r.fails.length, 1, r.out);
+    });
+  });
+
+  test('only a span that is WHOLLY one path is judged: placeholders, globs, URLs, bare names, other extensions', async () => {
+    const body = '`docs/<id>/x.md` `docs/*/x.md` `docs/{a,b}/x.md` `https://example.com/a/x.md` `x.md` `docs/x.bin` `src/real.js --flag`';
+    await withSandbox({ files: refDoc(body) }, async (s) => {
+      const r = await s.lint();
+      assert.doesNotMatch(r.out, /resolves to no file/, r.out);
+    });
+  });
+
+  test('a fenced example is not a claim, and the same span in prose below it is', async () => {
+    await withSandbox({ files: refDoc('```\n`docs/reference/nowhere.md`\n```\nThen `docs/reference/nowhere.md`.') }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/p.md', /path `docs\/reference\/nowhere\.md` resolves to no file/);
+      assert.strictEqual(r.fails.length, 1, 'the fenced copy was judged too:\n' + r.out);
+    });
+  });
+
+  test('a plan, or any non-traps doc under the tracks directory, names intent and history and is not judged', async () => {
+    const plan = doc({ id: 'alpha-plan', kind: 'plan', status: 'open', read_when: '"planning alpha"' }, '# Plan\n\nWill add `src/not-yet-written.js`.\n');
+    await withSandbox({ files: { 'docs/tracks/alpha/plan.md': plan } }, async (s) => {
+      assertGreen(await s.lint());
+    });
+  });
+
+  test('a traps doc anchors present code, so a dead path beside a live one is named', async () => {
+    await withSandbox({ files: { 'docs/tracks/alpha/traps.md': trapsDoc(['- AL-01 two anchors. `src/real.js` and `src/removed.js`']) } }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/tracks/alpha/traps.md', /path `src\/removed\.js` resolves to no file/);
+      assert.strictEqual(r.fails.length, 1, r.out);
+    });
+  });
+
+  test('an instruction file is judged like a reference doc', async () => {
+    await withSandbox({ files: { 'AGENTS.md': '# Fixture\n\nSee `docs/reference/nowhere.md`.\n' } }, async (s) => {
+      assertRed(await s.lint(), 'AGENTS.md', /path `docs\/reference\/nowhere\.md` resolves to no file/);
+    });
+  });
+
+  test('the generated index is real before it exists (a fresh install names it as the map); a wrong-case spelling is not', async () => {
+    await withSandbox({ files: { 'AGENTS.md': '# Fixture\n\nThe map is `docs/INDEX.md`.\n' } }, async (s) => {
+      assert.ok(!s.has('docs/INDEX.md'), 'the fixture is wrong: the index must not exist yet');
+      assertGreen(await s.lint());
+      s.put('AGENTS.md', '# Fixture\n\nThe map is `docs/index.md`.\n');
+      assertRed(await s.lint(), 'AGENTS.md', /path `docs\/index\.md` resolves to no file/);
+    });
+  });
+
+  test('a path a repo deliberately ignores, or tracks and deleted, is real; frozen evidence is not judged', async () => {
+    await withSandbox({ files: Object.assign({ 'src/deleted.js': '// tracked\n', [RESEARCH]: doc(RESEARCH_FM, '# B\n\nOnce `src/gone.js`.\n') },
+      refDoc('Ignored `build/out.json` is not judged; tracked `src/deleted.js` is real.')) }, async (s) => {
+      fs.rmSync(s.abs('src/deleted.js'));
+      assertGreen(await s.lint());
+    });
+  });
+
+  test('the case must match exactly', async () => {
+    await withSandbox({ files: refDoc('Wrong: `docs/reference/Thing.md`.') }, async (s) => {
+      assertRed(await s.lint(), 'docs/reference/p.md', /path `docs\/reference\/Thing\.md` resolves to no file/);
+    });
+  });
+
+  test('a relative link resolves case-exact too', async () => {
+    await withSandbox({ files: refDoc('[wrong](Thing.md) and [right](thing.md).') }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/p.md', /dead link Thing\.md/);
+      assert.strictEqual(r.fails.length, 1, r.out);
+    });
+  });
+});
+
+/* ============================================================ */
+describe('docs-lint — no unresolved git conflict marker survives a merge (rule 16)', SUITE, () => {
+  // The marker runs are COUNTED, never typed: a literal one here would make this file read as a
+  // conflict to every tool that scans for the shape.
+  const OPEN = '<'.repeat(7), MID = '='.repeat(7), CLOSE = '>'.repeat(7);
+  const conflicted = (head) => head + '# c\n\n' + OPEN + ' HEAD\nours\n' + MID + '\ntheirs\n' + CLOSE + ' branch\n';
+
+  test('both ends are named by line, fences included, because git writes them anywhere', async () => {
+    await withSandbox({ files: { 'docs/reference/c.md': ref('c', OPEN + ' HEAD\nours\n' + MID + '\ntheirs\n' + CLOSE + ' branch\n```\n' + OPEN + ' x\n```\n') } }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/c.md', /line 8: unresolved git conflict marker/);
+      assert.ok(r.fails.some((l) => /line 12: unresolved git conflict marker/.test(l)), r.out);
+      assert.strictEqual(r.fails.filter((l) => /conflict marker/.test(l)).length, 3, r.out);
+    });
+  });
+
+  test('a marker inside the FRONTMATTER is named, not only the "no frontmatter" it causes', async () => {
+    await withSandbox({ files: { 'docs/reference/c.md': OPEN + ' HEAD\nid: c\n' + MID + '\nid: d\n' + CLOSE + ' b\n---\n# c\n' } }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/c.md', /line 1: unresolved git conflict marker/);
+    });
+  });
+
+  test('closed work is swept too: a marker in the archive is still a marker', async () => {
+    await withSandbox({ files: { 'docs/archive/old.md': conflicted('') } }, async (s) => {
+      assertRed(await s.lint(), 'docs/archive/old.md', /unresolved git conflict marker/);
+    });
+  });
+
+  test('a setext underline, a marker quoted mid-line and a longer run are not markers', async () => {
+    const body = '# t\n\nTitle\n' + MID + '\n\nquoted: ' + OPEN + ' HEAD\n\n' + OPEN + '< no\n' + CLOSE + 'x\n';
+    await withSandbox({ files: { 'docs/reference/c.md': ref('c', body) } }, async (s) => {
+      assertGreen(await s.lint());
+    });
+  });
+});
+
+/* ============================================================ */
+describe('docs-lint — a read_when stays one scannable line (rule 17)', SUITE, () => {
+  /* Why: in a sibling repo the index grew past 100 KB because `read_when` cells became paragraph
+     long changelogs, one over 1,500 characters. An agent told to grep the index got a wall back and
+     the index stopped routing. The cell is capped as a failure of the doc that wrote it. */
+  const wide = (n) => '"' + 'w'.repeat(n) + '"';
+  const withRead = (id, n, extra) => ({ ['docs/reference/' + id + '.md']: doc(Object.assign({ id, kind: 'reference', status: 'open', read_when: wide(n) }, extra || {}), '# ' + id + '\n') });
+
+  test('240 characters pass and 241 fail, naming the length, the cap and the config key', async () => {
+    await withSandbox({ files: withRead('w', 240) }, async (s) => {
+      assertGreen(await s.lint());
+      s.put('docs/reference/w.md', withRead('w', 241)['docs/reference/w.md']);
+      assertRed(await s.lint(), 'docs/reference/w.md', /read_when is 241 chars > 240 \(docs\.readWhenMaxChars\)/);
+    });
+  });
+
+  test('frozen research is capped too: only its body is frozen, and its row is in the index', async () => {
+    await withSandbox({ files: { [RESEARCH]: doc(Object.assign({}, RESEARCH_FM, { read_when: wide(300) }), RESEARCH_BODY) } }, async (s) => {
+      assertRed(await s.lint(), RESEARCH, /read_when is 300 chars/);
+    });
+  });
+
+  test('the cap is the config\'s: a repo can state its own, up and down', async () => {
+    const config = (n) => Object.assign({}, CONFIG, { docs: Object.assign({}, CONFIG.docs, { readWhenMaxChars: n }) });
+    await withSandbox({ config: config(500), files: withRead('w', 400) }, async (s) => assertGreen(await s.lint()));
+    await withSandbox({ config: config(60), files: withRead('w', 70) }, async (s) => {
+      const r = await s.lint();
+      assertRed(r, 'docs/reference/w.md', /read_when is 70 chars > 60/);
+      // The fixture's other docs carry read_when lines of 14 to 32 characters and stay green.
+      assert.strictEqual(r.fails.length, 1, r.out);
+    });
+  });
+
+  test('a repo with no such key is on the default, and the default is 240', async () => {
+    const cfg = JSON.parse(JSON.stringify(CONFIG));
+    assert.strictEqual(cfg.docs.readWhenMaxChars, undefined, 'the fixture config must leave the key out for this test to mean anything');
+    await withSandbox({ config: cfg, files: withRead('w', 241) }, async (s) => assertRed(await s.lint(), 'docs/reference/w.md', /> 240/));
+  });
+
+  test('the index SIZE is a warning and never a failure; absent past the ceiling, silent below it', async () => {
+    const config = (n) => Object.assign({}, CONFIG, { docs: Object.assign({}, CONFIG.docs, { indexMaxBytes: n }) });
+    await withSandbox({ config: config(300), files: { 'docs/reference/extra.md': ref('extra') } }, async (s) => {
+      assertGreen(await s.lint()); // no index yet: nothing to measure
+      await s.node(INDEX);
+      const bytes = fs.statSync(s.abs('docs/INDEX.md')).size;
+      assert.ok(bytes > 300, 'the fixture index is too small to prove anything: ' + bytes);
+      const r = await s.lint();
+      assertGreen(r);
+      assert.ok(r.warns.some((w) => w.includes('docs/INDEX.md') && w.includes('> 300 (docs.indexMaxBytes)')), r.out);
+      assert.ok(r.warns.some((w) => w.includes(bytes + ' bytes')), 'the warning does not carry the size:\n' + r.out);
+    });
+    await withSandbox({ files: {} }, async (s) => {
+      await s.node(INDEX);
+      const r = await s.lint();
+      assertGreen(r); // a lint that crashed would also print no warning
+      assert.deepStrictEqual(r.warns.filter((w) => /docs[.]indexMaxBytes/.test(w)), []);
+    });
+  });
+
+  test('the size is measured on LF text: a CRLF checkout of the index is judged by its LF size, like Linux CI', async () => {
+    // The ceiling is set AT the LF size: a count of raw CRLF bytes would be over it by one per line.
+    const lfSize = await withSandbox({}, async (s) => { await s.node(INDEX); return fs.statSync(s.abs('docs/INDEX.md')).size; });
+    const config = Object.assign({}, CONFIG, { docs: Object.assign({}, CONFIG.docs, { indexMaxBytes: lfSize }) });
+    await withSandbox({ config }, async (s) => {
+      await s.node(INDEX);
+      s.put('docs/INDEX.md', s.read('docs/INDEX.md').replace(/\n/g, '\r\n'));
+      assert.ok(fs.statSync(s.abs('docs/INDEX.md')).size > lfSize, 'the fixture did not become CRLF');
+      const r = await s.lint();
+      assertGreen(r);
+      assert.deepStrictEqual(r.warns.filter((w) => /docs[.]indexMaxBytes/.test(w)), []);
+    });
+  });
+});
+
+/* ============================================================ */
+describe('docs-lint — every new rule must announce itself, and the repo\'s own docs pass them', SUITE, () => {
+  for (const n of [14, 15, 16, 17]) {
+    test('rule ' + n + ' with its call site deleted is NAMED, and the total falls', async () => {
+      await withSandbox({}, async (s) => {
+        const src = s.read(LINT);
+        const mutated = src.replace('applied(' + n + ');', '');
+        assert.notStrictEqual(mutated, src, 'the mutation did not apply, so this test proves nothing');
+        const before = await s.lint();
+        s.put(LINT, mutated);
+        const after = await s.lint();
+        assertRed(after, 'docs-lint', new RegExp('rule ' + n + ' never ran'));
+        assert.ok(after.gate.pass + after.gate.fail < before.gate.pass + before.gate.fail, 'the total did not fall');
+      });
+    });
+  }
+
+  test('this repo\'s own docs raise none of the four new findings', async () => {
+    // Not the whole verdict: that is the docs gate's, and it also asks git and the memory index. This
+    // pins the thing a new rule can break on a repo that already exists: its own docs going red.
+    const r = spawnSync(process.execPath, [path.join(REPO, LINT)], { cwd: REPO, encoding: 'utf8', env: Object.assign({}, process.env, { HOME: os.tmpdir(), USERPROFILE: os.tmpdir() }) });
+    const mine = String(r.stderr).split('\n').filter((l) => /citation `|path `.*` resolves to no file|unresolved git conflict marker|read_when is \d+ chars/.test(l));
+    assert.deepStrictEqual(mine, [], mine.join('\n'));
+  });
+});
+
+/* ============================================================ */
+describe('docs-index — CRLF frontmatter, a module load, and the size line', SUITE, () => {
+  test('a CRLF checkout generates the same rows as an LF one, so --check cannot disagree with itself', async () => {
+    await withSandbox({ git: false }, async (s) => {
+      await s.node(INDEX);
+      await s.node(INDEX, ['--agents']);
+      const lf = s.read('docs/INDEX.md');
+      for (const rel of ['docs/reference/thing.md', 'docs/tracks/alpha/README.md']) s.put(rel, s.read(rel).replace(/\n/g, '\r\n'));
+      const r = await s.node(INDEX, ['--check']);
+      assert.strictEqual(r.status, 0, 'a CRLF doc read as an empty row:\n' + r.out);
+      await s.node(INDEX);
+      assert.strictEqual(s.read('docs/INDEX.md'), lf);
+      assert.ok(lf.includes('| [thing](reference/thing.md) | you need thing | open |'), lf);
+    });
+  });
+
+  test('required by another process it rewrites nothing and ends nothing', async () => {
+    await withSandbox({ git: false }, async (s) => {
+      s.put('after.js', 'console.log("ran");\n');
+      assert.ok(!s.has('docs/INDEX.md'));
+      const r = spawnSync(process.execPath, ['-r', s.abs(INDEX), s.abs('after.js')], { cwd: s.root, encoding: 'utf8' });
+      assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+      assert.strictEqual(String(r.stdout).trim(), 'ran', 'the preload ended the process before the next script ran:\n' + r.stdout + r.stderr);
+      assert.ok(!s.has('docs/INDEX.md'), 'requiring docs-index.js wrote docs/INDEX.md as an import side effect');
+    });
+  });
+
+  test('writing and --check both print the index size in bytes, and it is the file\'s own', async () => {
+    await withSandbox({ git: false }, async (s) => {
+      const w = await s.node(INDEX);
+      const size = fs.statSync(s.abs('docs/INDEX.md')).size;
+      assert.match(w.stdout, new RegExp('wrote docs/INDEX\\.md — \\d+ live docs, ' + size + ' bytes'));
+      const c = await s.node(INDEX, ['--check']);
+      assert.match(c.stdout, new RegExp('matches \\(\\d+ live docs\\), ' + size + ' bytes'));
+    });
+  });
+});
+
+/* ============================================================ */
 describe('docs-index — the generated routing table', SUITE, () => {
   const EXTRA = {
     'docs/archive/old.md': '# closed\n',
