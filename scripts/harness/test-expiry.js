@@ -22,8 +22,8 @@
    A marker expiring within 14 days is a warning, never a failure.
 
    What counts as a test file: a tracked path under a tests/, test/, __tests__/ or spec/ folder, or
-   named *.test.*, *.spec.*, test_*.py, *_test.py or *_test.go. A skip token inside a string
-   literal on its line (a fixture that WRITES a skipped test) is not a skip; the check is a quote
+   named *.test.*, *.spec.*, test_*.py, *_test.py or *_test.go. A skip token or a marker inside a
+   string literal on its line (a fixture that WRITES a test) counts as neither; the check is a quote
    count, so it is a heuristic and its limits are in docs/methods/22.
 
    Removing an expired test is the sanctioned path, not a workaround: delete it, then re-baseline
@@ -91,7 +91,7 @@ function scan(file, text, today) {
   const lines = String(text).replace(/\r\n/g, '\n').split('\n');
   const out = [];
   lines.forEach((line, i) => {
-    const mk = marker(line);
+    const mk = inString(line, line.indexOf('@expires')) ? null : marker(line);
     if (mk) {
       const at = file + ':' + (i + 1);
       if (mk.bad) out.push({ kind: 'malformed', at, why: mk.bad });
@@ -152,6 +152,7 @@ function selfTest() {
   eq('scan: far', kinds('// @expires 2028-01-01 far'), ['ok']);
   eq('scan: undated skip', kinds('it' + S + '"x", fn)'), ['undated-skip']);
   eq('scan: dated skip is fine', kinds('// @expires 2028-01-01 flaky on CI\nit' + S + '"x", fn)'), ['ok']);
+  eq('scan: a marker inside a fixture string is not a marker', kinds("x = '// @expires 2020-01-01 old'"), []);
   eq('scan: marker too far above does not cover', kinds('// @expires 2028-01-01 x\n\n\n\nit' + S + '"x", fn)'), ['ok', 'undated-skip']);
   eq('verdict: total is fixed', verdict([]).pass + verdict([]).fail, 3);
   eq('verdict: two kinds fail two checks', verdict([{ kind: 'expired' }, { kind: 'undated-skip' }, { kind: 'soon' }]).fail, 2);
