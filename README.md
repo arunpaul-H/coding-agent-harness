@@ -4,17 +4,19 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 ![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen.svg)
 
-**Your coding agent's rules, enforced by code instead of by the agent's memory.**
+**The operating layer for building software with coding agents: guardrails that deny before
+the damage, gates that catch a vanished test, docs an agent can route through in one grep, and a
+loop that turns every repeated mistake into a check.**
 
-You wrote the rules down. The agent followed them, until the session it didn't: it deleted a
-failing test, quoted last week's test count, read a credential file into the transcript, or
-called half-finished work done. Nothing told you, because a rule in a prompt cannot fail.
+Agents are fast and forgetful. They follow your rules until the session they don't: a failing
+test deleted to get green, last week's test count quoted as today's, a credential file read into
+the transcript, half-finished work called done, three agents editing one file. A rule in a prompt
+cannot fail, so nothing tells you.
 
-Agent Harness is scripts and hooks you copy into your repo. Every rule that matters becomes a
-check that fails loudly with an exit code. Anything that is still just a written rule is labelled
-as one.
-
-Delete a test and an ordinary suite stays green. Here the run is red, and says why:
+This repo is the set of scripts, hooks, agent briefs, skills and doc conventions that held up
+across a large production monorepo built mostly by agents, generalised so you can copy it into
+yours. Every rule that matters is a check with an exit code; every rule that is still only
+written down is labelled `prose`, so you know which is which.
 
 ```
 GATES RED — 2 violation(s) against scripts\harness\gates.baseline.json:
@@ -22,35 +24,21 @@ GATES RED — 2 violation(s) against scripts\harness\gates.baseline.json:
   x test: 1 checks in the total, baseline had 2 — a check DISAPPEARED (pass-by-absence)
 ```
 
+That is what deleting a test looks like here. An ordinary suite stays green.
+
 Node 20 or newer, built-ins only, zero dependencies, no service, no model calls. This repo is
-checked by the harness it ships.
+graded by the harness it ships.
 
-## What you rely on today, and what replaces it
+## What it does for your development
 
-| Today | How it fails | Here |
+| You want | What the harness gives you | Where |
 |---|---|---|
-| A rule in `CLAUDE.md` or `AGENTS.md` | Followed until it isn't, and nothing reports the lapse | A hook denies the action before it runs, or a gate fails the run |
-| "All tests pass" in the agent's summary | The count is stale, or a test was deleted or skipped | Each total is compared with a committed baseline; a missing check is red |
-| "Done" typed into a status file | Nobody checked it against the tree as it stands | A phase closes only through a script that sees current evidence |
-| `.gitignore` for secrets | It stops the commit, not the read into the transcript | The read itself is denied |
-| A long recap pasted into the next session | Every session re-learns what the last one knew | One handoff file per track, and the session starts there |
-| An instructions file that keeps growing | It loads on every turn and nobody sees the size | A byte ceiling on always-loaded files, failed in CI |
-
-The hooks deny only under a coding agent they are wired for; everywhere else the same rules run
-as gates in CI. [Your stack](#your-stack) says which is which, and
-[What it does not do](#what-it-does-not-do) is the honest list of limits.
-
-## Why this is different
-
-Most agent harness repos give you prompts, agent definitions or an orchestration framework. This
-one gives you none of those as its main product. It gives you the checks around them:
-
-- **A missing check is a failure.** Each gate's total is compared with a committed baseline, so a
-  test that was deleted or silently skipped turns the run red.
-- **Bad actions are blocked before they run**, by hooks, not asked for politely in a prompt.
-- **"Done" is a script.** A phase closes only when the script sees current evidence.
-- **It says what it cannot do.** See [What it does not do](#what-it-does-not-do).
-- **Nothing to install.** No dependencies, no build, no service, no model calls.
+| **Agents that cannot do the dangerous thing** | PreToolUse hooks that deny before the action runs: secret reads, dirty commits, hand-flipped status, spawns without a contract | [Guardrails](#1-guardrails-hooks-that-deny-before-the-damage) |
+| **Tests you can trust an agent with** | A gate suite graded against a committed baseline, so a deleted or skipped test is red; only-what-changed test runs; tests that expire | [Testing](#2-testing-gates-a-baseline-and-tests-that-expire) |
+| **Docs an agent finds in one step** | A generated index with one *read when* line per doc, a doc contract with line caps, lossless splitting, frozen research | [Docs](#3-docs-and-the-index-one-grep-to-the-right-file) |
+| **Fewer tokens per task** | A byte ceiling on always-loaded files, a lead-only routing doc, READ-SETs, model tiers, round caps with measured costs | [Token economy](#4-token-economy-pay-for-work-not-for-reading) |
+| **Many agents without collisions** | Tracks and handoffs that survive a session, research → plan → implement, a worktree per agent, rounds of lanes merged into one PR | [Agentic workflow](#5-agentic-workflow-from-one-session-to-a-round-of-lanes) |
+| **A harness that gets better as you use it** | Traps promoted to rules promoted to mechanisms; freshness warnings on docs; ratchets that only tighten; skills pinned by hash | [Self-evolving](#6-the-self-evolving-loop) |
 
 ## Try it before you copy anything
 
@@ -61,77 +49,163 @@ node bin/harness.js selftest    # every guard's decisions, driven with literals
 node bin/harness.js doctor      # every piece: OK / MISSING / DRIFTED, each with its fix
 ```
 
-No `npm install`: there is nothing to install. When you want it in your own repo, go to
-[Install](#install).
+No `npm install`: there is nothing to install.
 
-## Who this is for
-
-Engineers and developers who build with agents: agentic developers, not prompt engineers. If your
-answer to an agent breaking a rule is a better-worded prompt, this is not that. Here the answer is
-a gate, a hook or a script that fails the work, so the rule holds whether or not the agent
-remembers it.
-
-## Not a developer? Start here
-
-You do not need to read code to use this. You tell an AI what to build, and the harness checks
-the AI's work for you.
+## How a session runs with it
 
 ```mermaid
 flowchart LR
-    A[You describe what you want] --> B[The AI writes it]
-    B --> C{The harness checks it}
-    C -->|Green| D[Keep going]
-    C -->|Red| E[The AI is told why and fixes it]
-    E --> C
+    S[Session starts] -->|hooks: skill drift, branch drift, memory index| H[Read the track's handoff.md]
+    H --> I[grep docs/INDEX.md for the task]
+    I --> P[Plan: plan.md + one handoff block]
+    P --> L[Implement: solo, or lanes in worktrees]
+    L -->|every tool call| G{{Guards}}
+    G -->|deny| L
+    L --> T[Covering tests, then gates --check]
+    T -->|red| L
+    T --> R[One adversarial review]
+    R --> C[One push; CI verdict brought home]
+    C --> X[close-phase.js writes the receipt and the next handoff]
 ```
 
-**What the colours mean**
+Each arrow is a script, a hook or a file with a fixed shape. The model is free inside the boxes
+and fenced at the edges.
 
-| Result | In plain words |
-|---|---|
-| 🟢 Green | Every check the project has was run, and none failed or went missing. |
-| 🔴 Red | A check failed or disappeared. Nothing is broken for good: the AI is told exactly what to fix. |
-| ⚪ Skipped | A check did not run. It proved nothing, so ask why before you rely on the result. |
+## 1. Guardrails: hooks that deny before the damage
 
-**Your first hour**
+One dispatcher (`scripts/harness/hook.js`) runs every guard on each tool call its matcher
+covers, for the main agent and every subagent alike.
 
-1. Open your project in Claude Code, the AI coding tool this guide is built for.
-2. Ask it to copy this harness into your project. It shows you the list of files first.
-3. Ask it to check that every piece is in place.
-4. Type `/guide`. It walks you through the rest in plain English, one step at a time.
+| Guard | Denies | Escape hatch |
+|---|---|---|
+| `env-guard.cjs` | reading, grepping or printing a guarded env or key file, by any tool, MCP included | a dated carve-out row in the config, re-announced at every session start |
+| `commit-hygiene.cjs` | a commit or push while the tree holds strays, secrets, ignore gaps or root clutter; a baseline change outside a `gates:` commit | `--clear "<reason>"`, hashed to the tree state, dead on any change |
+| `phase-guard.cjs` | a hand-flipped `status:`, a typed receipt, a bare move into the archive, a gate figure typed into a doc | `<!-- figure-ok: why -->`, reason required |
+| `spawn-guard.cjs` | a subagent spawned without OUTCOME, READ-SET, RETURN and BOUNDS | none: write the brief |
+| `skill-verify.cjs` | (session start) a skill or pinned plugin that changed with no review | `--update` after you read the diff |
+| agent-call ledger | nothing: it records every call (tool, input hash, actor, time) in a hash chain, denied ones too | opt-in, `ledger.enabled` |
 
-> **What green does not mean.** Green does not mean the idea is good, that customers want it, or
-> that the product is secure. It means the checks your project has all ran and passed. A project
-> with few checks goes green easily.
+The guards match patterns. They stop accidents and drift, not a determined attacker, and the
+docs say exactly where each one stops. Under coding agents the harness does not wire, the same
+rules run as gates in CI and as opt-in git hooks.
 
-Everything below this line is written for developers.
+## 2. Testing: gates, a baseline, and tests that expire
 
-## Who it is for
+- **Gates.** Each check in `harness.config.json` is any shell command that ends with
+  `GATE <name> pass=<n> fail=<n> skipped=<n>`, so any language can be gated; without that line
+  the exit code is graded as one check.
+- **A committed baseline.** `gates.js --check` compares every total with
+  `scripts/harness/gates.baseline.json`. Fewer passes is red, a smaller total is red (a check
+  disappeared), an undeclared skip is red. Raising the baseline is `--accept`, in its own commit
+  whose subject starts `gates:`; lowering one needs the gate named with a reason.
+- **Run only what the change touches.** `covering-tests.js` derives the tests that cover a diff
+  (changed tests, tests that name a changed module or read a changed fixture, configured pins)
+  and refuses with an empty output rather than a list it is unsure of.
+- **Bring CI's verdict home.** On a small machine the full suite runs in CI; `ci-verdict.js`
+  fetches CI's gate result for HEAD so a phase can close on it.
+- **Tests that expire.** A temporary test or a skip carries `@expires YYYY-MM-DD <why>`. The
+  `test-expiry` gate reds on an expired marker, a malformed one or an undated skip, and deleting
+  the expired test never shrinks its total. Removal goes through the reviewed `gates:` commit.
+- **Proofs that cannot pass vacuously.** A recorded finding keeps its proof command;
+  `findings-check.js` re-runs it and calls out a proof that would pass on an empty run.
+- **Red before green.** The `implement` agent shows the failing check before the fix, names the
+  cause first, and stops after two failed fixes instead of patching a third time.
 
-**People on a flat-rate subscription seat of an agentic coding tool:** a plan with a usage limit,
-not a bill per token. What rations a seat is quota and context, not dollars. So the harness counts
-what a seat runs out of, the bytes loaded on every turn and the work a session has to redo, and it
-accounts for nothing in money.
+## 3. Docs and the index: one grep to the right file
 
-- You run a coding agent on a real repo, across many sessions.
-- You have seen an agent skip a rule, quote a stale test count or call unfinished work done.
-- You want that caught by CI and hooks instead of by review.
-- You are not a tech expert and you drive a coding agent yourself: [start here](#not-a-developer-start-here).
+Most agent repos give the model a folder of markdown and hope. Here every live doc carries
+frontmatter, and `docs/INDEX.md` is generated from it: one row per doc, and the row's
+**read when** cell says *when* to open the doc, not what is in it.
 
-## Who it is not for
+```
+| [method-12-commit-hygiene](methods/12-commit-hygiene.md) | a commit or push was denied by the hygiene gate, or a finding needs waiving | open |
+```
 
-- You pay per token on an API key and want cost in dollars tracked. Nothing here measures it.
-- You are buying for an organisation and need SSO, a policy server or compliance reporting.
-- You want a framework for building or orchestrating agents. This calls no model.
-- You want a prompt or skill library to drop in.
-- You cannot run Node 20 on your machine and in CI.
-- You want blocking hooks on a coding agent the harness does not wire yet (see [Your stack](#your-stack)).
+- **The agent greps the index for the words of its task, opens the one matching row, and reads
+  nothing else.** The always-on policy says so; the index is never read whole.
+- **Generated and drift-checked.** `docs-index.js --check` fails when the index differs from the
+  docs. Nobody edits it by hand.
+- **The index stays an index.** A `read_when` over the configured length fails the doc gate,
+  and an index over its byte budget warns. A read-when that grows into a changelog turns a grep
+  into a wall of text, and the routing stops working.
+- **The doc contract** (`docs-lint.cjs`): frontmatter fields and enums, unique ids, line caps,
+  links and `path:line` citations that resolve (case-exact, so a Windows-only pass cannot hide a
+  Linux break), no unresolved conflict markers, one handoff block per track, no gate figure in
+  prose.
+- **Lossless chunking.** A doc over its cap is a doc doing two jobs: `split-doc.js` splits it into
+  a folder of numbered sections with a README that lists them, and loses no line.
+- **Frozen evidence.** Research files are dated, frozen on commit, and say what was measured
+  and how. Plans cite them; nothing edits them.
+- **Docs that notice they are stale.** A reference doc lists the code paths it describes; when
+  commits touch those paths after its `last_verified` day, the doc gate warns.
+- **Reference docs on request only.** `harness reference new <name> --read-when ... --paths ...`
+  writes one, for what the code cannot say. Nothing generates docs from code.
 
-## When to use it
+## 4. Token economy: pay for work, not for reading
 
-Use it once the same rule has been broken silently more than once, or when work spans sessions
-and each new session re-learns what the last one knew. For a one-off script or a weekend
-prototype it is more process than you need.
+- **A ceiling on always-loaded context.** `measure-context.js --check` grades the bytes of every
+  file a session or a subagent loads by default against a hand-written budget. A file with no
+  ceiling fails.
+- **The policy file every agent gets is small; the routing doc only the lead opens.** A file a
+  tool injects into every subagent is paid once per agent, so orchestration lives in the
+  lead-only doc. `CLAUDE.md` is a one-line pointer to `AGENTS.md`, enforced.
+- **READ-SETs.** Every spawn names the exact files it may read. Hoist a shared read once and paste
+  the distilled lines into every brief.
+- **Model tiers, not model ids.** The lead does judgement (plan, review, merge); a strong tier
+  implements inside a READ-SET; a cheap tier only searches and transforms. Never fan out the lead.
+- **Round caps, with the evidence behind them.** S items done solo, at most three lanes, about
+  eight agents per round, one review. The measured costs that set those numbers are in
+  [docs/methods/19](docs/methods/19-the-token-budget-of-a-round.md).
+- **Count what came back.** A fan-out that filters out dead agents reports failure as "found
+  nothing". Nulls are counted and retried, and a reply without its RETURN fields is failed.
+- **The override rule.** Every economy is a default. When one would make the answer worse, the
+  agent does the fuller thing and says in one line which rule it set aside.
+
+## 5. Agentic workflow: from one session to a round of lanes
+
+- **Tracks.** Open work lives in `docs/tracks/<id>/`: README (decisions and invariants), plan
+  (phases, each with an exit command and a first commit), traps, research, and exactly one
+  `handoff.md` written for a session with no memory of this one. `handoff-lint.js` checks it.
+- **Research → plan → implement → review**, each with its own agent brief and skill
+  (`.claude/agents/`, `.claude/skills/`): research writes one frozen file; the lead plans;
+  implement does one task and runs the gate; review is read-only, ranked, capped and returns a
+  VERDICT.
+- **A phase closes through a script.** `close-phase.js` checks current evidence, writes the
+  receipt and archives; a hand-typed "done" is denied.
+- **A folder per agent.** `harness worktree new | list | land | prune` gives each agent its own
+  worktree and branch, names the files two branches both changed, and never merges for you.
+- **Rounds of lanes.** One lead plans; up to three lanes build in their own worktrees from a
+  named base sha, commit but never push, and return a fixed set of fields; the lead merges them
+  into one bundle, runs one adversarial review, and ships one PR.
+  [docs/methods/18](docs/methods/18-parallel-rounds-and-lanes.md).
+- **Review before CI.** One push per PR, a red run is read and not re-run, and "done" for
+  anything a person uses means somebody used it.
+  [docs/methods/20](docs/methods/20-review-before-ci-and-the-ci-budget.md).
+- **Decisions and owed work outlive the chat.** A numbered decisions log that wins over any doc
+  that disagrees, and a pending ledger edited in the same change that finishes an item.
+  [docs/methods/21](docs/methods/21-decisions-log-and-pending-ledger.md).
+
+## 6. The self-evolving loop
+
+"Self-evolving" here is not a model rewriting its rules. It is a loop with a fixed exit:
+
+1. **A trap** is written into the track's `traps.md` the first time it costs time.
+2. **It becomes a rule** in the policy file, labelled `prose`, when it recurs.
+3. **It becomes a mechanism** (a hook, a gate or a lint rule, with a self-test and a test)
+   when it recurs again. The prose line shrinks to the mechanism's name.
+
+Around that loop, the harness keeps itself honest without anyone remembering to:
+
+- **Ratchets that only tighten.** Waivers are a census that may fall and never rise
+  (`carveouts.js`); a baseline never drops silently; skipped tests carry an expiry date.
+- **Drift is announced at session start.** A changed skill, a branch running an old copy of the
+  harness, a memory index that stopped being a pointer.
+- **Docs flag themselves stale** when the code they describe moves.
+- **Agent briefs learn from reviews.** A finding class that keeps recurring becomes a numbered
+  check in the `review` agent's list.
+
+[docs/methods/22](docs/methods/22-the-self-evolving-loop-and-test-expiry.md) has the details and
+the limits.
 
 ## Install
 
@@ -140,152 +214,37 @@ There is no published package. Installing is copying. You need Node >= 20, git a
 
 ```bash
 git clone https://github.com/arunpaul-H/coding-agent-harness.git agent-harness
-
 node agent-harness/bin/harness.js init --into <your-repo> --dry-run   # the plan; writes nothing
 node agent-harness/bin/harness.js init --into <your-repo>
 ```
 
-Cloning a project you will run several agents in? Clone it as `git clone <url> <project>/main`:
-every workspace then sits beside `main/` in one folder. A plain clone works too (step 5 below).
+`init` detects your package manager, test command, docs folder and default branch, never
+overwrites a file without `--force`, and copies no figure measured on another repo: your
+baseline starts empty.
 
-`init` never overwrites a file without `--force`, and it copies no numbers measured on another
-repo: your baseline starts empty. It writes no `.gitattributes`; pin your line endings yourself.
-
-To try it here first:
-
-```bash
-node bin/harness.js selftest    # every --self-test in the repo
-npm test                        # node --test
-npm run gates                   # every gate against the committed baseline
-node bin/harness.js doctor      # every piece: OK / MISSING / DRIFTED, each with its fix
-```
-
-On a fresh clone or a CI runner the `docs` gate reports one skip and says why. An undeclared skip
-is red on purpose, so allow it by name:
-
-```bash
-node scripts/harness/gates.js --check --allow-skip reproducible-build=1,docs=1
-```
-
-## Quickstart
-
-1. **Init**, as above. It detects your package manager, test command, docs folder and default
-   branch, and lists the placeholders it left for you to fill in `AGENTS.md`.
-2. **Read `harness.config.json`.** It is the only place the harness learns about your project.
-   Add your own checks to its `gates` array. With no config file, every script stops; there is
-   no default suite.
-3. **Run the gates.** `git add` first, because the context gate reads tracked files only.
-
-   ```
-   $ node scripts/harness/gates.js --check --allow-skip reproducible-build=1
-   GATES RED — 1 violation(s) against scripts\harness\gates.baseline.json:
-     x docs: skipped=1 and no --allow-skip docs=n was given
-   ```
-
-   The first run is red, and should be. Read the reason, allow the skip, record the baseline:
-
-   ```
-   $ node scripts/harness/gates.js --accept --allow-skip reproducible-build=1,docs=1
-   $ node scripts/harness/gates.js --check  --allow-skip reproducible-build=1,docs=1
-   GATES GREEN — test 1/1 . docs 147/148 (1 skipped, declared) . context 6/6 . hygiene 7/7 . skills 6/6 . reproducible-build 0/1 (1 skipped, declared)
-   ```
-
-4. **Commit** (a commit that changes the baseline needs a subject starting `gates:`), run
-   `node agent-harness/bin/harness.js doctor`, and put the same `--check` command in CI.
-
-5. **More than one agent? One folder each.** Two sessions in one folder trip over each other's
-   unfinished files. A workspace is a folder on its own branch over the same history:
-
-   ```
-   $ node bin/harness.js worktree new fix-export --doing "mend the CSV export"
-   $ node bin/harness.js worktree list            # who is doing what; files two branches changed
-   $ node bin/harness.js worktree land fix-export # clean, green, merged? prints the merge command
-   $ node bin/harness.js worktree prune           # stale entries; removes only with --yes
-   ```
-
-   Start the agent in the new folder. Nothing here merges or pushes: a person runs the merge.
-   `harness doctor` says which layout you have and how to adopt the parent-folder one.
-
-What the baseline buys you: delete a test later and nothing fails, yet the run is red.
-
-```
-GATES RED — 2 violation(s) against scripts\harness\gates.baseline.json:
-  x test: pass 1 < baseline 2
-  x test: 1 checks in the total, baseline had 2 — a check DISAPPEARED (pass-by-absence)
-```
+1. **Read `harness.config.json`.** It is the only place the harness learns about your project.
+   Add your own checks to its `gates` array. With no config, every script stops.
+2. **Run the gates**, after `git add` (the context gate reads tracked files only):
+   `node scripts/harness/gates.js --check`. The first run is red, and should be: read the reason,
+   declare the skips that are real with `--allow-skip <gate>=<n>`, then record the baseline with
+   `--accept`.
+3. **Commit** (a baseline change needs a subject starting `gates:`), run `harness doctor`, and put
+   the same `--check` command in CI.
+4. **More than one agent?** `node bin/harness.js worktree new <name> --doing "<what>"`, one
+   folder each.
 
 Full walk-through, including how to confirm the hooks fire:
-[docs/methods/11-adopting-this-in-your-repo.md](docs/methods/11-adopting-this-in-your-repo.md).
-
-## What you get
-
-| Piece | What it stops | Where |
-|---|---|---|
-| Gates and a baseline | Stale totals in docs; a check that vanished while the suite stayed green | `scripts/harness/gates.js` |
-| Reproducible-build check | A source edit committed without its rebuilt bundle | `scripts/harness/gates.js` |
-| Secret-file guard | A credential file read into a transcript | `scripts/harness/guards/env-guard.cjs` |
-| Phase guard | A status flipped by hand; a gate figure typed into a doc | `scripts/harness/guards/phase-guard.cjs` |
-| Commit hygiene | Stray files, pasted tokens and root clutter in a commit | `scripts/harness/guards/commit-hygiene.cjs` |
-| Spawn guard | A subagent of yours spawned with no OUTCOME, READ-SET, RETURN or BOUNDS | `scripts/harness/guards/spawn-guard.cjs` |
-| Stop report | A turn that ends on edits no gate run has seen (it tells you; `stop.block` forces a turn) | `scripts/harness/close-phase.js` |
-| Doc contract | Docs over their line cap; an index that drifted from the docs | `scripts/harness/guards/docs-lint.cjs` |
-| Context budget | Always-loaded instruction files growing unnoticed | `scripts/harness/measure-context.js` |
-| Tracks and handoffs | A new session re-deriving what the last one knew | `templates/track/` |
-| Phase lifecycle | A phase closed on evidence from a different tree | `scripts/harness/close-phase.js` |
-| Skill lock | A skill changing with no diff anyone read: a third-party one, or one the harness shipped | `scripts/harness/guards/skill-verify.cjs` |
-| Branch sync | A long-lived branch running an old copy of the harness | `scripts/harness/branch-sync.js` |
-| Installer and doctor | An install nobody verified | `bin/harness.js` |
-| Panel mod (Claude Code) | A gate verdict that scrolled away; a model turn spent to run the gate or close a phase | `.claude/plugins/harness/` |
-| Guard mod (Claude Code) | A spawn no `Agent` call made, or a file attached with `@`, that no settings hook sees | `.claude/plugins/harness-guard/` |
-
-Each piece has a page under [docs/methods/](docs/methods/README.md): the failure, the mechanism,
-its cost and its limits.
-
-## Reference docs for your own project
-
-The harness writes no doc about your code. `init` installs a template and nothing else, because a
-doc generated from code repeats what a search already finds. When a subsystem has rules that live
-in someone's head, ask for one doc, by name:
-
-```
-node agent-harness/bin/harness.js reference new billing-export \
-  --read-when "changing what the nightly export writes" --paths "src/billing/**,tests/billing/**"
-node scripts/harness/docs-index.js
-```
-
-That writes `docs/reference/billing-export/README.md` with the frontmatter filled and the body
-left for you. It never overwrites, and both flags are required: `--read-when` is the one line an
-agent sees in the index, and `--paths` is what the doc gate compares against history.
-
-- **Run it when** the same question about a subsystem keeps being re-answered from the code, or
-  the answer is not in the code at all.
-- **Put in it** invariants and why they hold, decisions and what was turned down, what runs
-  where, and limits set outside the repo. Leave out anything a search returns.
-- **Afterwards** the doc gate warns, and never fails, when a commit touches those paths after the
-  doc's `last_verified` day. Re-check the doc, then change the date. Changing only the date
-  defeats the warning.
-
-What we measured, once: the same read-only question put to two fresh agents on the same model,
-one tree with a hand-filled doc and one without. Both answered every part correctly. The run with
-the doc used `65083` tokens against `78068`, the same `18` tool uses, and one fewer file; it still
-read the code, because the question asked for line numbers. One pair is an observation, not
-proof, and it does not count the time spent writing the doc. Expect a modest saving at best, and
-write a doc for what the code cannot say, not to save tokens. The write-up is in
-git history: `git show b2183f0:docs/tracks/project-reference/research/2026-10-08-one-task-with-and-without-a-reference-doc.md`.
+[docs/methods/11](docs/methods/11-adopting-this-in-your-repo.md). Not a developer? Open the repo
+in Claude Code and type `/guide`: it walks you through in plain English.
 
 ## Your stack
 
 - **The harness is Node.** Your project need not be, but Node >= 20 must be on the machine and in CI.
-- **Any language can be gated.** A gate is any shell command. If its last stdout line is
-  `GATE <name> pass=<n> fail=<n> skipped=<n>` the counts are read exactly; otherwise the
-  `exit-code` adapter grades it as one pass or one fail. `init` detects Node, Go, Rust and Python
-  test commands.
+- **Any language can be gated.** `init` detects Node, Go, Rust and Python test commands.
 - **The blocking hooks are wired for few tools.** `harness init --tools <ids>` names the coding
-  agents to wire. A hook file is written for Claude Code and, for shell calls and file reads only,
-  for Cursor. Every other tool below gets the policy, the skills and a stated gap. The agent files
-  and the status line are Claude Code's only.
-- **Which tools, and on what evidence.** `ran` means the tool was run here and the row records
-  the command. `docs` means the row was read off the vendor's pages and the tool was never run. Printed by `node scripts/harness/tools.js --list`, 2026-10-07:
+  agents to wire. Every other tool gets the policy, the skills and a stated gap.
+  `ran` means the tool was run here; `docs` means the row was read off the vendor's pages.
+  Printed by `node scripts/harness/tools.js --list`, 2026-10-07:
 
   <!-- tools-list:start -->
   ```
@@ -306,86 +265,50 @@ git history: `git show b2183f0:docs/tracks/project-reference/research/2026-10-08
   ```
   <!-- tools-list:end -->
 
-- **What enforces each rule under your tools.** `node scripts/harness/tools.js --matrix` prints
-  it per enabled tool: a deny at the tool call, a report, a gate, a git-hook backstop, or prose.
-- **The policy is not tied to one tool.** It lives in `AGENTS.md`, which most coding agents load;
-  `CLAUDE.md` is a one-line pointer to it.
-- **What works anywhere today:** `gates.js --check` in CI, and the opt-in git hooks:
-  `harness init --git-hooks` writes a pre-commit that runs `commit-hygiene.cjs --report` and a
-  pre-push that runs the gate suite. A backstop after the work, not a deny.
-
-## Claude Code mods
-
-A mod is a plugin whose code runs inside Claude Code (terminal, v2.1.287 and later). This repo
-carries two, and neither holds a decision: each runs a script under `scripts/harness/` and draws
-or relays what it printed.
-
-- **`harness`** draws a band above the prompt (the recorded gate verdict, the open track, the
-  context in use) and adds `/gates`, `/track`, `/handoff` and `/close-phase`, none of which
-  takes a model turn. It never refuses a call.
-- **`harness-guard`** hands each tool call the settings hook also sees, each agent spawn and
-  each `@` file mention to `scripts/harness/hook.js` and relays the verdict. A commit the hygiene
-  guard refuses is held and shown with its findings: you have it checked again, or cancel. Each
-  of its hooks refuses when it fails. It draws nothing.
-
-No settings file enables either. Load them for one session, from the repo root:
-
-```
-claude --plugin-dir .claude/plugins/harness --plugin-dir .claude/plugins/harness-guard
-```
-
-What is and is not established:
-
-- **Graded without a session.** `claude plugin validate --strict` and `claude plugin test` run as
-  the optional `mods` gate. Where the `claude` program is absent, that gate is a declared skip:
-  the harness depends on no agent.
-- **Run headless only.** `harness-guard` was loaded in `claude -p` sessions, where it passed a
-  harmless call and refused a read of a guarded secret file. No interactive session has loaded
-  either mod, so the band, the commands and every dialog are held by tests alone.
-- **Not final.** A mod loaded ahead of `harness-guard` can answer a call before it is asked, and
-  another mod can approve a call a settings hook refused. Only a hook in managed settings is
-  final. The settings hooks stay; the mods are an addition for Claude Code.
-- **Not installed by `init` yet.** They live in this repo; copy the two folders to use them elsewhere.
-
-The measurements are in
-[docs/tracks/claude-code-uptake/research/](docs/tracks/claude-code-uptake/research/).
+- **What enforces each rule under your tools:** `node scripts/harness/tools.js --matrix`.
+- **What works anywhere today:** `gates.js --check` in CI, and `harness init --git-hooks` for a
+  pre-commit hygiene report and a pre-push gate run. A backstop after the work, not a deny.
+- **Claude Code mods.** `.claude/plugins/harness` draws the gate verdict, open track and context
+  above the prompt and adds `/gates`, `/track`, `/handoff`, `/close-phase` without a model turn;
+  `.claude/plugins/harness-guard` routes every call, spawn and `@` mention through the same guards.
+  Load them with `claude --plugin-dir .claude/plugins/harness --plugin-dir .claude/plugins/harness-guard`.
+  They are additions: the settings hooks stay.
 
 ## What it does not do
 
 - **A green gate does not prove the code is correct.** It proves the declared checks ran, none
-  failed and none vanished.
-- **Nobody has measured that it improves output.** There is no run with the harness off to
-  compare against.
+  failed and none vanished. A project with few checks goes green easily.
+- **Nobody has measured that it improves output.** There is no controlled run with the harness
+  off. The token figures in the methods are single observations from one repo.
 - **The guards match patterns.** A different spelling of the same action can get through. They
-  stop accidents, not a determined agent or an attacker.
-- **A mod does not make a guard final.** A user-installed mod can approve a call a project hook
-  refused; see [Claude Code mods](#claude-code-mods).
+  stop accidents, not an attacker. A user-installed mod can approve a call a project hook refused.
 - **The skill lock cannot cover what lives outside the repo:** plugin caches, user-level skills
-  and MCP servers. It reports them as uncovered; it does not secure them.
+  and MCP servers. It reports them as uncovered.
 - **The context budget counts bytes of the files you declare.** Tool schemas and the system
   prompt are usually larger and are not counted.
 - **The lints check shape, not quality.** An unfilled handoff template passes.
+- **Much of the workflow is prose.** Round caps, the lane rules, the promotion loop and the
+  decisions log are kept by the lead agent; the methods pages say which parts are code.
 - **It is not an agent framework.** It orchestrates nothing and calls no model.
 
 ## Repo layout
 
 ```
-bin/                     harness.js: the installer and CLI (init, doctor, gates, docs, host, selftest)
-scripts/harness/         the gate runner, config loader, lifecycle and doc scripts, baselines
-scripts/harness/guards/  the guards, the doc linter, the skill verifier
-.claude/                 hook wiring, four agent briefs, four skills, the status line
-.claude/plugins/         two Claude Code mods: harness (panel and commands), harness-guard (guards)
+bin/                     harness.js: init, doctor, gates, docs, reference, worktree, selftest
+scripts/harness/         gate runner, config loader, lifecycle, docs, test and CI scripts, baselines
+scripts/harness/guards/  the hook guards, the doc linter, the skill verifier
+scripts/harness/ledger/  the opt-in agent-call ledger
+.claude/                 hook wiring, four agent briefs, four skills, the status line, two mods
 schema/                  the JSON schema for harness.config.json
-templates/               starting files for AGENTS.md, CLAUDE.md, the routing doc and a track
-docs/methods/            one page per mechanism
+templates/               starting files for AGENTS.md, CLAUDE.md, the routing doc, a track, a reference doc
+docs/methods/            one page per mechanism: the failure, the mechanism, why, the cost and limits
 docs/reference/          the enforced shapes: doc standard, routing, skill safety, branches
 docs/tracks/             open work on this repo
 tests/                   node:test; every script run as a real process in a throwaway repo
-.github/                 the CI workflow, Dependabot and scanner configs
 ```
 
-`harness.config.json` holds everything project-specific. `AGENTS.md` is this repo's own policy
-and the starting point for yours.
+Start with [docs/methods/README.md](docs/methods/README.md): one question per row, one page per
+answer.
 
 ## Contributing
 
