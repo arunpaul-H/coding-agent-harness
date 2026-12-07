@@ -38,10 +38,10 @@
 
 | id | verify | last verified |
 |---|---|---|
-| [methods](methods/README.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-10-05 |
+| [methods](methods/README.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-12-07 |
 | [branches](reference/branches/README.md) | `node scripts/harness/branch-sync.js --self-test && node scripts/harness/branch-sync.js` | 2026-10-05 |
 | [branches-workspaces](reference/branches/workspaces.md) | `node scripts/harness/worktree.js --self-test` | 2026-10-08 |
-| [doc-standard](reference/DOC-STANDARD.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-10-05 |
+| [doc-standard](reference/DOC-STANDARD.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-12-07 |
 | [routing](reference/routing/README.md) | `node scripts/harness/docs-index.js --check` | 2026-10-05 |
 | [skill-safety](reference/skill-safety/README.md) | `node scripts/harness/guards/skill-verify.cjs --self-test && node scripts/harness/guards/skill-verify.cjs --check` | 2026-10-05 |
 | [claude-code-uptake](tracks/claude-code-uptake/README.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/handoff-lint.js claude-code-uptake` | 2026-10-09 |

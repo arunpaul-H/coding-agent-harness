@@ -9,6 +9,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Tests that expire.** `scripts/harness/test-expiry.js`, the `test-expiry` gate: a temporary test
+  or a skip carries `@expires YYYY-MM-DD <why>`; an expired or malformed marker, or an undated
+  unconditional skip, is red. Three fixed checks, so deleting an expired test never shrinks the total.
+- **Run only what a change touches.** `scripts/harness/covering-tests.js` derives the tests that
+  cover a diff and refuses with empty output rather than guess. `scripts/harness/ci-verdict.js`
+  brings CI's gate verdict for HEAD home, so a small machine never runs the full suite. Config:
+  `coveringTests`, `ci`.
+- **An agent-call ledger**, opt-in (`ledger.enabled`): one hash-chained row per tool call, denied
+  ones included, never the input; day heads signable with an ed25519 key; verify and prune
+  scripts under `scripts/harness/ledger/`.
+- **Gate runner:** strict arguments (a typo exits 2 before anything runs or is written), `--help`,
+  `--lower <gate>=<why>` to lower a baseline on purpose, `--absent <gate>` for a dependency a
+  machine lacks (also on `close-phase.js`), scoped `--accept --only`, a 64 MiB output buffer so a
+  long test stream keeps its verdict, and `--slow-files N` with a timing reporter.
+- **Doc linter:** `path:line` citations resolve and are in range, backticked repo paths resolve,
+  paths match case-exactly, no unresolved conflict markers, and `read_when` is capped
+  (`docs.readWhenMaxChars`) with a warning when the index outgrows `docs.indexMaxBytes`. The index
+  generator normalises CRLF frontmatter and no longer rewrites the index when required.
+- **Method pages 16 to 22:** the agent-call ledger; covering tests and the CI verdict; parallel
+  rounds and lanes; the token budget of a round, with measured costs; review before CI and the CI
+  budget; the decisions log and pending ledger; the self-evolving loop and test expiry.
+- **Agent briefs and skills from production use:** the `review` agent gains checks for retry and
+  crash safety, data leaks, symptom patches and tests that cannot fail, a VERDICT and DISMISSED
+  field and a findings cap; `implement` names the cause first, shows red before green, stops after
+  two failed fixes and returns LOOKED and DEVIATED; `plan` lists removals first with a `Cut:`
+  line; `research` cites and does not flatter.
+- **Status line:** effort and the 5-hour and 7-day quota windows.
+
 - **More than one coding agent.** A tool registry, `scripts/harness/tools.json`, holds one row per
   agent with the evidence behind it; `harness init --tools <ids>` wires the ones a repo names, and
   `doctor` prints each tool's tier and every missing wire. The guards now take a neutral event

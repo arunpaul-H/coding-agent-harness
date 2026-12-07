@@ -2,28 +2,38 @@
   "_readme": [
     "The verdict of record. Written ONLY by `node scripts/harness/gates.js --accept`,",
     "which refuses unless the suite is green. A re-baseline is a deliberate act, so its",
-    "commit subject must start `gates:` — enforced at commit time, not here."
+    "commit subject must start `gates:` — enforced at commit time, not here.",
+    "`lowered`, when present, names each gate a re-baseline deliberately lowered, with the",
+    "reason given to --lower. `scoped`, when present, names the rows an --only re-baseline replaced."
   ],
-  "generatedAt": "2026-10-09T21:39:33.214Z",
-  "commit": "40f41e47549af39e2d9f41f98d0050ec273cf71b",
+  "generatedAt": "2026-12-07T14:27:22.601Z",
+  "commit": "5fc09046db351a5abc78e8b567fa090ecf82a072",
   "dirty": false,
-  "node": "v24.19.0",
+  "node": "v24.11.1",
   "gates": {
     "test": {
-      "pass": 735,
+      "pass": 892,
       "fail": 0,
       "skipped": 0,
-      "total": 735,
+      "total": 892,
       "exit": 0,
-      "ms": 454339
+      "ms": 360679
+    },
+    "test-expiry": {
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0,
+      "total": 3,
+      "exit": 0,
+      "ms": 501
     },
     "docs": {
-      "pass": 488,
+      "pass": 791,
       "fail": 0,
       "skipped": 1,
-      "total": 489,
+      "total": 792,
       "exit": 0,
-      "ms": 3233
+      "ms": 3221
     },
     "context": {
       "pass": 6,
@@ -31,7 +41,7 @@
       "skipped": 0,
       "total": 6,
       "exit": 0,
-      "ms": 431
+      "ms": 655
     },
     "hygiene": {
       "pass": 7,
@@ -39,7 +49,7 @@
       "skipped": 0,
       "total": 7,
       "exit": 0,
-      "ms": 491
+      "ms": 446
     },
     "skills": {
       "pass": 6,
@@ -47,7 +57,7 @@
       "skipped": 0,
       "total": 6,
       "exit": 0,
-      "ms": 341
+      "ms": 208
     },
     "tools": {
       "pass": 15,
@@ -55,7 +65,7 @@
       "skipped": 0,
       "total": 15,
       "exit": 0,
-      "ms": 260
+      "ms": 212
     },
     "mode": {
       "pass": 1,
@@ -63,7 +73,7 @@
       "skipped": 0,
       "total": 1,
       "exit": 0,
-      "ms": 230
+      "ms": 204
     },
     "effects": {
       "pass": 1,
@@ -71,7 +81,7 @@
       "skipped": 0,
       "total": 1,
       "exit": 0,
-      "ms": 6533
+      "ms": 5267
     },
     "carveouts": {
       "pass": 6,
@@ -79,7 +89,7 @@
       "skipped": 0,
       "total": 6,
       "exit": 0,
-      "ms": 460
+      "ms": 585
     },
     "peers": {
       "pass": 1,
@@ -87,7 +97,7 @@
       "skipped": 0,
       "total": 1,
       "exit": 0,
-      "ms": 1056
+      "ms": 1073
     },
     "mods": {
       "pass": 1,
@@ -95,7 +105,7 @@
       "skipped": 0,
       "total": 1,
       "exit": 0,
-      "ms": 5616
+      "ms": 10571
     },
     "reproducible-build": {
       "pass": 0,
@@ -104,7 +114,7 @@
       "note": "not applicable — 0 artifacts configured, 0 graded. Declare it: --allow-skip reproducible-build=1",
       "total": 1,
       "exit": 0,
-      "ms": 1
+      "ms": 0
     }
   }
 }

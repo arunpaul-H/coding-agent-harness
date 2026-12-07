@@ -48,8 +48,15 @@ reported first, not last. No gate figure goes into a doc or a commit message: on
 gates.json and gates.baseline.json only. phase-guard denies it in a doc; in a commit message
 nothing does, so that half is prose.
 
+A bug fix names its cause in one line before the edit, and shows the check that failed before and
+passed after (or says why red could not be shown). Two failed fixes: stop and return NOT DONE.
+Before closing, run a simplify pass over your own diff only (`/simplify` in Claude Code). Never
+strip a request-boundary check, a data-masking or tenant guard, or a comment that explains a trap.
+
 ## What you return
 
-CHANGED, GATE, NOT DONE. The lead reads those three fields and not your diff, so a caveat that
+CHANGED, GATE, NOT DONE, plus LOOKED (`used`, `gate-only` or `blocked(<reason>)`, for a change a
+person will see; an environment failure is blocked, never a thinner pass) and DEVIATED (`none` is
+an answer). The lead reads those fields and not your diff, so a caveat that
 lives only in a code comment has not been delivered. Do NOT run `close-phase.js` yourself: closing
 a phase is the lead's act, and it needs the track folder rewritten and the handoff replaced first.

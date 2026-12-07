@@ -50,9 +50,9 @@
       "source": "agent-harness",
       "sourceType": "shipped",
       "skillDir": ".claude/skills/plan",
-      "computedHash": "9a4c3a58ef6f83eece70e2ff8f06214f63cae962fa1405cae134e921740edb91",
+      "computedHash": "a52364c07fe53761545cd09fc35ef3bbafb20c2c614ae47a4658bbdfc99dc09e",
       "fileDigests": {
-        "SKILL.md": "6e20c159ce7cadb2cbc21df47a17d1efbc9615eea201954a7b1077baa47e4a59"
+        "SKILL.md": "89c5fddf981ef1f9ffaaa577bb023fcb4af62e76bf25e7725abd450ac654f6ac"
       },
       "hashAlgo": "sha256-dir-v2"
     },
@@ -60,9 +60,9 @@
       "source": "agent-harness",
       "sourceType": "shipped",
       "skillDir": ".claude/skills/research",
-      "computedHash": "5a34257b991ebc174bb6c2fc96223dcb0adbae9672b86139a4e251e8e669d620",
+      "computedHash": "46e56b78ab860c4df0755820b28c4e5a9cdc8c53422edf43d4586cd13d6ff855",
       "fileDigests": {
-        "SKILL.md": "5f26ff0bf1db8ea920db2323f9a544a6d67ea6d6e7f006251de65eacdf2450d8"
+        "SKILL.md": "021da3e257bd6e45b359782f01755f86ad49ac1d8af58556f686bb0544d3c55d"
       },
       "hashAlgo": "sha256-dir-v2"
     },
@@ -70,9 +70,9 @@
       "source": "agent-harness",
       "sourceType": "shipped",
       "skillDir": ".claude/skills/implement",
-      "computedHash": "8c7d8891d2ac0ae59c1c208368939aa005b3e31ded91d9cfdb639ed60b8ad4d1",
+      "computedHash": "0ded56e25c183e57e52a895824bc25f0ab305dab548e70452a8dafe563522bef",
       "fileDigests": {
-        "SKILL.md": "f8f82988013e41487c6d9dec261e863dfeea9f41027a102a701267f3e05ba8c3"
+        "SKILL.md": "a316c8f227c0002aed6f97fca8e31021d784bda8623f7a42706ce77d4135a676"
       },
       "hashAlgo": "sha256-dir-v2"
     },

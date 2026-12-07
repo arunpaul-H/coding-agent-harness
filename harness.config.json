@@ -85,6 +85,15 @@
       "adapter": "node-test"
     },
     {
+      "_readme": [
+        "THE TEMPORARY TESTS. A skipped or time-boxed test carries `@expires YYYY-MM-DD <why>`; an",
+        "expired marker, a malformed one or an undated unconditional skip is red. Three fixed",
+        "checks, so deleting an expired test never shrinks the total. See docs/methods/22."
+      ],
+      "name": "test-expiry",
+      "command": "node scripts/harness/test-expiry.js"
+    },
+    {
       "name": "docs",
       "command": "node scripts/harness/guards/docs-lint.cjs"
     },
@@ -215,6 +224,13 @@
       "            quoting a stale total is the failure the figure rule exists for, and listing it",
       "            would switch that rule off exactly there. A research file needs no entry: it is",
       "            exempt by its own `kind`.",
+      "readWhenMaxChars  the longest `read_when` a doc may carry, in characters. The generated index is",
+      "            built from that one line, and an agent is told to grep the index: a line that",
+      "            grows into a changelog turns every lookup into a wall of text that routes nothing.",
+      "            A doc over it fails, frozen research included, because those rows are indexed.",
+      "            Default 240.",
+      "indexMaxBytes  a size at which the lint WARNS about the generated index (never fails: the",
+      "            index grows by documents, which no author can shorten). Default 40000.",
       "WITHOUT THIS SECTION there is no ceiling on always-on context, and the file every session",
       "loads grows until it crowds out the work."
     ],
@@ -224,7 +240,9 @@
       "subtreeAgentsMd": 50,
       "default": 150
     },
-    "exemptDirs": ["docs/archive", "docs/explorations"]
+    "exemptDirs": ["docs/archive", "docs/explorations"],
+    "readWhenMaxChars": 240,
+    "indexMaxBytes": 40000
   },
 
   "context": {
@@ -251,5 +269,64 @@
       "report a tool as enabled that this file never named."
     ],
     "enabled": ["claude-code"]
+  },
+
+  "ledger": {
+    "_readme": [
+      "THE AGENT-CALL LEDGER, written by the first pre-tool handler of the hook entry.",
+      "enabled  true records one hash-chained row per tool call (the tool's name, a SHA-256 of its",
+      "         input, who, when; never the input), denied attempts included. false, the default",
+      "         and the value here, makes the handler do nothing at all. It never denies, never",
+      "         prints and never stops another handler: it fails open, and a gap in a day's `seq`",
+      "         is the evidence of a call it missed.",
+      "dir      where the rows live. Omitted, it is `<git common dir>/agent-ledger`, outside every",
+      "         working tree, so no ledger file is ever an untracked stray. HARNESS_LEDGER_DIR",
+      "         overrides it, and HARNESS_AGENT_ID names the actor of a row.",
+      "A chain proves only that the file agrees with itself: whoever can write it can write a",
+      "consistent one. Sign the day's head with a key no agent holds, and check it:",
+      "    node scripts/harness/ledger/head.js --anchor             (HARNESS_LEDGER_ANCHOR_KEY)",
+      "    node scripts/harness/ledger/verify.js --anchors <dir>    (HARNESS_LEDGER_ANCHOR_PUBKEY)",
+      "WITHOUT THIS SECTION no ledger is kept, and a repo that never asked for one loads as before."
+    ],
+    "enabled": false
+  },
+
+  "coveringTests": {
+    "_readme": [
+      "THE COVERING-TEST SELECTOR (scripts/harness/covering-tests.js): the tests a diff touches, so a",
+      "small machine runs those and CI runs the rest.",
+      "testGlob    where a test lives. `*` and `?` stay inside one path segment, `**/` crosses them.",
+      "            The prefix before the first wildcard is the tree searched for tests that name a",
+      "            changed file.",
+      "pins        tests listed on every run whatever changed. None here: this repo has no check",
+      "            that names no module.",
+      "migrations  null: this repo has no migrations, so the table rule is off. { dir, tablePattern }",
+      "            turns it on.",
+      "WITHOUT THIS SECTION the generic rules run over tests/**/*.test.js with no pin. The selector",
+      "refuses, with nothing on stdout, rather than print an empty list."
+    ],
+    "testGlob": "tests/**/*.test.js",
+    "pins": [],
+    "migrations": null
+  },
+
+  "ci": {
+    "_readme": [
+      "THE CI VERDICT FETCHER (scripts/harness/ci-verdict.js): brings CI's gates.json for HEAD home,",
+      "so a phase closes without the full suite on a small machine.",
+      "workflow   the CI workflow's name, as .github/workflows/ci.yml states it.",
+      "artifact   the artifact that holds gates.json. The workflow uploads one per Node leg, named",
+      "           gates-json-node<version>, so this is a pattern: every leg is fetched, every leg",
+      "           must describe HEAD.",
+      "allowSkip  the skips the workflow passes to the gate runner beyond what the config and the",
+      "           baseline already imply: RUNNER_SKIPS in ci.yml. KEEP THE TWO EQUAL, nothing compares",
+      "           them. Printed as the --allow-skip of the close line.",
+      "absent     gates whose whole dependency the runner lacks. None here. Printed as the",
+      "           --absent of the close line."
+    ],
+    "workflow": "CI",
+    "artifact": "gates-json-node*",
+    "allowSkip": { "docs": 1, "mods": 1 },
+    "absent": []
   }
 }

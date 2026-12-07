@@ -223,6 +223,18 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "default": []
+        },
+        "readWhenMaxChars": {
+          "description": "The longest `read_when` a doc may carry, in characters. The generated index is built from that one line and an agent is told to grep the index, so a line that grows into a changelog turns every lookup into a wall of text that routes nothing. A doc over it fails the doc linter, frozen research included, because those rows are indexed too. A positive integer.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 240
+        },
+        "indexMaxBytes": {
+          "description": "The size, in bytes, past which the doc linter WARNS that the generated index is too large to route. A warning and never a failure: the index grows by documents, which no author can shorten. A positive integer.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 40000
         }
       }
     },
@@ -335,6 +347,122 @@
           "description": "false: the handler tells the person which files changed after the last gate run, and the turn ends. true: it forces one more turn, once per stop, asking for the gate run or a plain statement that the gates were not run. Opt-in, because a suite that takes minutes makes a forced turn expensive.",
           "type": "boolean",
           "default": false
+        }
+      }
+    },
+
+    "ledger": {
+      "description": "The agent-call ledger: one hash-chained row per tool call an agent makes (the tool name, a SHA-256 of its input, who, when; never the input), written by the first pre-tool handler of the hook entry. Opt-in. It never denies, never prints and never stops another handler; a gap in the day's seq is the evidence of a call it missed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "_readme": {
+          "description": "Prose about this section, as an array of lines.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "enabled": {
+          "description": "true: record every pre-tool call. false (the default): the handler does nothing at all.",
+          "type": "boolean",
+          "default": false
+        },
+        "dir": {
+          "description": "Where the ledger lives, resolved against the checkout when relative, or null for `<git common dir>/agent-ledger`, which is outside every working tree. The environment variable HARNESS_LEDGER_DIR overrides it. A directory inside the working tree shows up as an untracked stray unless it is ignored.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "default": null
+        }
+      }
+    },
+
+    "coveringTests": {
+      "description": "How the covering-test selector (scripts/harness/covering-tests.js) finds the tests a diff touches. Absent, the generic rules run over tests/**/*.test.js with no pin and no table rule. The selector refuses (exit 2, nothing on stdout) rather than print an empty list: an empty argument list to `node --test` is the whole suite.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "_readme": {
+          "description": "Prose about this section, as an array of lines.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "testGlob": {
+          "description": "Where a test file lives: `*` and `?` stay inside one path segment, `**/` crosses them, and nothing else is a wildcard. The static prefix before the first wildcard is the tree searched for tests that name a changed file, so keep it as narrow as the tests are. Repo-relative, forward slashes, no `..`.",
+          "type": "string",
+          "minLength": 1,
+          "default": "tests/**/*.test.js"
+        },
+        "pins": {
+          "description": "Tests listed on EVERY run whatever changed: the cross-cutting checks that name no module (a capability list, a size ratchet). A pin that does not exist is warned about by name, not dropped silently.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "migrations": {
+          "description": "null switches the table rule off. An object enables it: a changed file under `dir` is read, every match of `tablePattern` names a table, and the tests that name that table (whole word, case-insensitive) join the list.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["dir", "tablePattern"],
+              "additionalProperties": false,
+              "properties": {
+                "_readme": {
+                  "description": "Prose about this section, as an array of lines.",
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "dir": {
+                  "description": "The directory whose files are migrations. Repo-relative, forward slashes, no `..`.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tablePattern": {
+                  "description": "A regular expression SOURCE, compiled with the flags g, i and m, whose first capture group is the table name. It is applied to the file as written, so anchor it to the line start to skip a commented-out statement. It must compile and hold a group: both are checked when the config loads.",
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ],
+          "default": null
+        }
+      }
+    },
+
+    "ci": {
+      "description": "How the CI verdict fetcher (scripts/harness/ci-verdict.js) finds CI's gates.json for HEAD, so a small machine need not run the whole suite. Absent, it looks for the workflow named CI and the artifact gates-json, and tolerates no skip.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "_readme": {
+          "description": "Prose about this section, as an array of lines.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "workflow": {
+          "description": "The CI workflow, by name or file name, as `gh run list --workflow` takes it.",
+          "type": "string",
+          "minLength": 1,
+          "default": "CI"
+        },
+        "artifact": {
+          "description": "The artifact that holds scripts/harness/gates.json. A name with `*` is a pattern: a matrix that uploads one file per leg (`gates-json-node20`, `gates-json-node22`) is fetched whole, every leg must describe HEAD, and a run that is not green with more than one leg writes nothing. A name without `*` fetches exactly that artifact.",
+          "type": "string",
+          "minLength": 1,
+          "default": "gates-json"
+        },
+        "allowSkip": {
+          "description": "The skips CI itself declares, as { <gate>: <count> } — what the workflow passes to the gate runner. Printed as the --allow-skip of the close-phase line, so the close tolerates exactly what CI did. Keep it equal to the workflow's own list: nothing compares the two.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "type": "integer", "minimum": 1 },
+          "default": {}
+        },
+        "absent": {
+          "description": "Gates whose whole dependency a runner lacks. Reserved for a gate runner that takes `--absent`: this harness's close-phase has no such flag, so the fetcher only names them and passes nothing.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "default": []
         }
       }
     }

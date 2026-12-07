@@ -1,25 +1,27 @@
 {
   "allow-skip": {
-    "total": 39,
-    "undescribed": 37,
+    "total": 51,
+    "undescribed": 49,
     "files": {
       ".claude/plugins/harness/tests/harness.test.ts": 1,
       "AGENTS.md": 4,
       "CONTRIBUTING.md": 2,
-      "README.md": 7,
       "bin/harness.js": 2,
       "harness.config.json": 1,
       "package.json": 1,
       "schema/harness.config.schema.json": 1,
       "scripts/harness/actions.js": 1,
-      "scripts/harness/close-phase.js": 2,
+      "scripts/harness/ci-verdict.js": 2,
+      "scripts/harness/close-phase.js": 4,
       "scripts/harness/common.json": 1,
       "scripts/harness/gates.baseline.json": 1,
-      "scripts/harness/gates.js": 4,
+      "scripts/harness/gates.js": 8,
       "scripts/harness/panel.js": 1,
+      "tests/ci-verdict.test.js": 2,
       "tests/cli.test.js": 2,
+      "tests/gates-flags.test.js": 4,
       "tests/gates.test.js": 5,
-      "tests/lifecycle.test.js": 3
+      "tests/lifecycle.test.js": 8
     }
   },
   "clear-waiver": {

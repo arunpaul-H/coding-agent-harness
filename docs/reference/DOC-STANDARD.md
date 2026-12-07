@@ -5,7 +5,7 @@ status: open
 read_when: "creating any .md, opening a track, or closing a phase"
 paths: ["scripts/harness/guards/docs-lint.cjs", "scripts/harness/guards/doc-frozen.cjs", "scripts/harness/docs-index.js", "scripts/harness/handoff-lint.js", "scripts/harness/close-phase.js", "harness.config.json"]
 verify: "node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check"
-last_verified: 2026-10-05
+last_verified: 2026-12-07
 max_age_days: 90
 ---
 
@@ -36,7 +36,7 @@ max_age_days: 90
 id:            # REQUIRED. unique kebab-case slug; the linter refuses a duplicate
 kind:          # REQUIRED. track | plan | handoff | traps | reference | research | exploration | index | design
 status:        # REQUIRED. open | frozen | complete   (complete needs a receipt only close-phase.js writes)
-read_when:     # REQUIRED. ONE line: the trigger phrase that should make someone open this file
+read_when:     # REQUIRED. ONE line: the trigger phrase that should make someone open this file; at most `docs.readWhenMaxChars` (240) characters
 paths:         # globs this doc governs; a commit to one after the last_verified day is a drift WARN
 verify:        # the command that checks this doc's claims; advisory: a person runs it, no script does
 last_verified: # date, YYYY-MM-DD; drives a WARN, never a block
@@ -81,10 +81,9 @@ default for that one file. Exempt: every directory in `docs.exemptDirs`, and any
 `exploration` doc; those are history, not carried context. Listing a directory there also lifts
 the figure rule and the `§N` check of §5; a listed tracks directory keeps the ▶, link and trap rules.
 
-They are hard failures because the prose versions of the same limits were violated over and
-over: a limit nobody enforces records what happened. Over the cap means the doc is doing two
-jobs. Split it with `node scripts/harness/split-doc.js <file.md> --out <dir>`, which runs
-`git mv` first and asserts the multiset of non-blank lines is preserved, so no line is lost.
+They are hard because a limit nobody enforces records what happened. Over the cap means the doc
+is doing two jobs. Split it with `node scripts/harness/split-doc.js <file.md> --out <dir>`, which
+runs `git mv` first and asserts the multiset of non-blank lines is preserved, so no line is lost.
 
 ## 5. The rules the linter enforces
 
@@ -97,36 +96,38 @@ Hard failures. Each exits 1 and reds the `docs` gate:
   historical or not a gate figure, tag the file `<!-- figure-ok: <reason> -->`; a bare tag or a reason of a few characters does not count.
 - **No bare `trap #n`** where the doc declares a `trap_prefix`.
 - **One ▶ block per track, in `handoff.md`.** Two "what next" blocks means the wrong one is read.
-- **Every relative `.md` link and every `§N` reference resolves**: in the doc, in its folder, or
-  in the folder of the doc it names. This stops a split orphaning a pointer.
+- **Every relative `.md` link and every `§N` reference resolves**, case-exact (CI is Linux): in the
+  doc, in its folder, or in the folder of the doc it names. This stops a split orphaning a pointer.
 - **Every `traps.md` line cites a path that resolves.** A trap nobody can check is a rumour.
+- **A backticked `path.ext:NN` names a file with that line; a backticked repo path resolves**, case-exact.
+  Not judged: fenced examples, placeholders, globs, frozen evidence, plan and status docs in a track.
+- **No git conflict marker**: a line opening with seven `<` or `>` and a space, in any doc.
+- **`read_when` fits `docs.readWhenMaxChars`**, frozen research included: its row is in the index.
 - **Frozen evidence is frozen.** A `research` or `exploration` body that differs from its
   committed version fails; only frontmatter may change. Correct a finding with a new dated file.
-- **`status: complete` needs a receipt** that recomputes from `closed_phase`, `gates_sha` and
-  `block_sha`. The linter imports the formula from `close-phase.js`, so a typed receipt fails. So does a track folder in the archive that was moved there by hand.
+- **`status: complete` needs a receipt** recomputed from `closed_phase`, `gates_sha` and `block_sha` with
+  `close-phase.js`'s own formula, so a typed one fails. So does a track moved into the archive by hand.
 - **`source: external` needs a `⚠ UNTRUSTED` banner in the body.** Quoted outside text is data.
 - **Every rule must have run.** The gate tallies rule applications: a deleted rule is named.
 
 Warnings, exit 0, deliberately. **Staleness**: an expired `last_verified` never blocks, because
 blocking on a date gets a doc re-dated instead of re-verified. **Drift**: commits touched an open doc's `paths` after its `last_verified` day (a shallow clone says so once instead). A `last_verified` that is not a date. A plan whose `first_commit` is not
-in `git log`. Slop on added lines (an em-dash, a filler word such as `delve`). An over-long line
-in the auto-memory index, which lives outside the repo: `docs-lint.cjs --memory-check` reports it
-at session start and it never moves the gate figure.
+in `git log`. Slop on added lines (an em-dash, a filler word such as `delve`). The generated index over `docs.indexMaxBytes` (40000;
+`docs-index.js` prints its size). An over-long line in the auto-memory index, which lives outside the repo: `docs-lint.cjs --memory-check`
+reports it at session start and it never moves the gate figure.
 
-The write-time half is `scripts/harness/guards/phase-guard.cjs`: it denies a gate figure, a hand-flipped
-`status:`, a typed receipt and a bare archive move or copy, sharing `doc-frozen.cjs` with the linter.
+The write-time half is `scripts/harness/guards/phase-guard.cjs`: it denies a gate figure, a hand-flipped `status:`, a typed receipt and a bare archive move or copy (it shares `doc-frozen.cjs` with the linter).
 
 ## 6. Closing a phase
 
 1. Finish the last source edit. A later edit under a watched tree makes the verdict stale.
-2. Rewrite the track folder to current truth: `README.md` state, `plan.md`, `traps.md`.
-3. Replace `handoff.md` wholesale for a cold session (§7).
-4. Commit when asked, then `node scripts/harness/gates.js --check`: the verdict must be recorded
+2. Rewrite the track to current truth (`README.md`, `plan.md`, `traps.md`); replace the handoff (§7).
+3. Commit when asked, then `node scripts/harness/gates.js --check`: the verdict must be recorded
    at HEAD on a clean tree, so uncommitted work cannot close.
-5. `node scripts/harness/close-phase.js <track-id>`. It refuses unless the verdict is at HEAD,
+4. `node scripts/harness/close-phase.js <track-id>`. It refuses unless the verdict is at HEAD,
    clean-tree, green and not stale; hygiene is clean; `handoff-lint` passes; and the ▶ block
    changed since the last receipt. Then it writes the receipt into the track README.
-6. `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check`.
+5. `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check`.
 
 `close-phase.js <track-id> --archive` closes a whole track and is the only route into
 `docs/archive/`. This section is the single copy of the order; other docs point here.
