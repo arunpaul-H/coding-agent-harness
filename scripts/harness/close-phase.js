@@ -45,6 +45,10 @@
    --allow-skip g=n   as gates.js. A skip already recorded in the COMMITTED baseline counts as
                       declared, because `gates.js --accept` refuses to record an undeclared one,
                       so the baseline is a decision somebody made rather than a default.
+   --absent g[,g]     as `gates.js --check --absent`: a WHOLE-gate skip on a machine that lacks
+                      that gate's dependency (a CI runner with no database, say). The gate must
+                      have run nothing and its skip must still be declared; a partial skip is
+                      still a vanished check and still refuses.
    --archive          the whole track is done: set `status: complete`, `git mv` the folder under
                       <docsRoot>/archive/, regenerate the doc index.
    --self-test        drive every pure decision with literals, including the cases that must
@@ -52,7 +56,7 @@
 
    Zero dependencies (Node built-ins only).
 
-   Run:  node scripts/harness/close-phase.js <track-id> [--phase N] [--allow-skip g=n] [--archive]
+   Run:  node scripts/harness/close-phase.js <track-id> [--phase N] [--allow-skip g=n] [--absent g] [--archive]
          node scripts/harness/close-phase.js --self-test
    ============================================================ */
 const { spawnSync } = require('node:child_process');
@@ -87,7 +91,8 @@ const NOT_SOURCE = /(^|\/)(node_modules|dist|build|coverage|\.git)(\/|$)|(^|\/)g
 /* ---------- argv ---------- */
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
-const VALUE_FLAGS = ['--phase', '--allow-skip'];
+// A value flag missing here makes its VALUE the track id: `--absent db my-track` would close `db`.
+const VALUE_FLAGS = ['--phase', '--allow-skip', '--absent'];
 function valueOf(flag) {
   const i = argv.indexOf(flag);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null;
@@ -178,9 +183,21 @@ function allowedSkips(baseline, cli) {
  *  the baseline already declares. Generated rather than written down, because a
  *  refusal that names a command with the wrong flags sends the reader round the loop
  *  a second time, and the flags are repo-specific while this file is not. */
-function checkCommand(baseline) {
-  const skips = Object.entries(allowedSkips(baseline, '')).map(([n, v]) => n + '=' + v);
-  return 'node scripts/harness/gates.js --check' + (skips.length ? ' --allow-skip ' + skips.join(',') : '');
+// The close's own --allow-skip and --absent ride along, so the fix line is the invocation
+// this close is being judged under and not one that is red for a skip the caller declared.
+function checkCommand(baseline, skipCli, absentCli) {
+  const skips = Object.entries(allowedSkips(baseline, skipCli || '')).map(([n, v]) => n + '=' + v);
+  const absent = Object.keys(absentGates(absentCli));
+  return 'node scripts/harness/gates.js --check' + (skips.length ? ' --allow-skip ' + skips.join(',') : '')
+    + (absent.length ? ' --absent ' + absent.join(',') : '');
+}
+
+/** `--absent a,b` as the object gates.js's `violations()` takes. The DECISION (a whole
+ *  skip only, the skip still declared) is gates.js's, not a second copy here. */
+function absentGates(cli) {
+  const out = {};
+  for (const n of String(cli || '').split(',').map((s) => s.trim()).filter(Boolean)) out[n] = true;
+  return out;
 }
 
 /** ABSENT IS NOT CLEAN — the subtle one, and the reason this is its own function.
@@ -346,7 +363,7 @@ function decideStop(event, state) {
 /* ---------- the preconditions ----------
    Every refusal carries the ONE command that fixes it. A refusal that only states
    the problem makes the reader go and find out what to type; this file knows. */
-function preconditions(cfg, id, allowSkipCli) {
+function preconditions(cfg, id, allowSkipCli, absentCli) {
   const bad = [];
   const tracks = cfg.project.tracksDir;
   const trackDir = resolve(tracks, id);
@@ -369,7 +386,7 @@ function preconditions(cfg, id, allowSkipCli) {
   let baseline = null;
   try { gates = JSON.parse(fs.readFileSync(GATES_JSON, 'utf8')); } catch { /* reported below */ }
   try { baseline = JSON.parse(fs.readFileSync(BASELINE_JSON, 'utf8')); } catch { /* reported below */ }
-  const fix = checkCommand(baseline);
+  const fix = checkCommand(baseline, allowSkipCli, absentCli);
   if (!gates) bad.push('no readable ' + rel(GATES_JSON) + ' — nothing has graded this commit. fix: ' + fix);
   if (!baseline) {
     bad.push('no readable ' + rel(BASELINE_JSON) + ' — there is no verdict of record to compare against. '
@@ -393,6 +410,7 @@ function preconditions(cfg, id, allowSkipCli) {
        close is the one that wins — silently. */
     const { violations } = require('./gates.js');
     const skips = allowedSkips(baseline, allowSkipCli);
+    const absent = absentGates(absentCli);
     const names = [...new Set(
       Object.keys((baseline && baseline.gates) || {}).concat(Object.keys(gates.gates || {})),
     )];
@@ -400,7 +418,7 @@ function preconditions(cfg, id, allowSkipCli) {
       bad.push('the gate verdict records no gates at all — an empty suite is not a green one. fix: ' + fix);
     }
     for (const n of names) {
-      for (const v of violations(n, (gates.gates || {})[n], ((baseline && baseline.gates) || {})[n], skips)) {
+      for (const v of violations(n, (gates.gates || {})[n], ((baseline && baseline.gates) || {})[n], skips, absent)) {
         bad.push('gates — ' + v + '. fix: ' + fix);
       }
     }
@@ -513,6 +531,10 @@ function selfTest() {
   eq('the fix command carries the declared skips',
     checkCommand({ gates: { lint: { skipped: 1 } } }), 'node scripts/harness/gates.js --check --allow-skip lint=1');
   eq('a fully green baseline needs no flags', checkCommand({ gates: {} }), 'node scripts/harness/gates.js --check');
+  eq('the fix command carries the close\'s own skips and absent gates',
+    checkCommand({ gates: { lint: { skipped: 1 } } }, 'db=1', 'db'), 'node scripts/harness/gates.js --check --allow-skip lint=1,db=1 --absent db');
+  eq('absent: a comma list becomes the object violations() takes', absentGates('db, cache'), { db: true, cache: true });
+  eq('absent: none given is none', absentGates(null), {});
 
   // ABSENT IS NOT CLEAN.
   eq('dirty: a clean tree is the only verdict that closes a phase', dirtyViolations({ dirty: false }), []);
@@ -552,6 +574,7 @@ function selfTest() {
   // Argument order must not matter.
   eq('positionals: the flag value is not the track id', positionals(['--phase', '4', 'my-track']), ['my-track']);
   eq('positionals: and neither is it when it trails', positionals(['my-track', '--allow-skip', 'lint=1', '--archive']), ['my-track']);
+  eq('positionals: an --absent value is not the track id', positionals(['--absent', 'db', 'my-track']), ['my-track']);
 
   /* THE STALENESS WALK, against a SYNTHETIC tree. Driven rather than reasoned about,
      because a walk is only proved to visit a set by watching it find a file there —
@@ -621,12 +644,12 @@ function main() {
 
   const id = positionals(argv)[0];
   if (!id) {
-    console.error('usage: node scripts/harness/close-phase.js <track-id> [--phase N] [--allow-skip g=n] [--archive]');
+    console.error('usage: node scripts/harness/close-phase.js <track-id> [--phase N] [--allow-skip g=n] [--absent g] [--archive]');
     console.error('       node scripts/harness/close-phase.js --self-test');
     process.exit(2);
   }
 
-  const pre = preconditions(cfg, id, valueOf('--allow-skip'));
+  const pre = preconditions(cfg, id, valueOf('--allow-skip'), valueOf('--absent'));
   if (pre.bad.length) {
     console.error('CANNOT CLOSE ' + id + ' — ' + pre.bad.length + ' precondition(s) unmet:');
     for (const b of pre.bad) console.error('  x ' + b);
@@ -689,7 +712,7 @@ function main() {
 }
 
 module.exports = {
-  receiptFor, blockOf, parseFrontmatter, setFrontmatter, allowedSkips, checkCommand,
+  receiptFor, blockOf, parseFrontmatter, setFrontmatter, allowedSkips, checkCommand, absentGates,
   dirtyViolations, sourceTrees, sourceFiles, newestSource, hygieneGate, positionals,
   preconditions, NOT_SOURCE, HYGIENE_GATE_NAMES, walkSources, gatherStop, decideStop,
 };

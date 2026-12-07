@@ -410,6 +410,40 @@ describe('close-phase.js — verdicts, not assertions', () => {
     assert.strictEqual(declared.close().status, 0, 'a skip the committed baseline declares was refused');
   });
 
+  /* --absent, as gates.js --check has it. The baseline row must hold MORE than one check:
+     against a one-check baseline a whole skip is already green under --allow-skip alone
+     (the case above), so it would prove nothing about --absent. */
+  test('--absent closes against a WHOLE-gate skip the caller names, and nothing looser', () => {
+    const absentRepo = (dbRow) => {
+      const repo = mkRepo();
+      fs.writeFileSync(path.join(repo.dir, 'scripts', 'harness', 'gates.baseline.json'), JSON.stringify({ gates: {
+        hygiene: { pass: 1, fail: 0, skipped: 0, total: 1 }, db: { pass: 5, fail: 0, skipped: 0, total: 5 },
+      } }) + '\n');
+      repo.commitAll('gates: a gate with a dependency');
+      repo.verdict({ gates: { hygiene: { pass: 1, fail: 0, skipped: 0, total: 1, exit: 0 }, db: dbRow } });
+      return repo;
+    };
+    const whole = { pass: 0, fail: 0, skipped: 1, total: 1, exit: 0 };
+
+    const named = absentRepo(whole);
+    const r = named.close(['--allow-skip', 'db=1', '--absent', 'db']);
+    assert.strictEqual(r.status, 0, 'a named whole-gate skip was refused:\n' + r.out);
+
+    // The value of --absent is not the track id, whichever side of it the id sits.
+    const r0 = absentRepo(whole).run('close-phase.js', ['--absent', 'db', '--allow-skip', 'db=1', TRACK]);
+    assert.strictEqual(r0.status, 0, r0.out);
+
+    // Not named: the same skip is four checks gone.
+    refusesOn(absentRepo(whole).close(['--allow-skip', 'db=1']), /gates — db: 1 checks in the total, baseline had 5 — a check DISAPPEARED/,
+      new RegExp('fix: ' + CHECK_CMD + ' --allow-skip db=1'));
+    // Named, but the skip itself undeclared.
+    refusesOn(absentRepo(whole).close(['--absent', 'db']), /gates — db: skipped=1 and no --allow-skip db=n was given/,
+      new RegExp('fix: ' + CHECK_CMD + ' --absent db'));
+    // A PARTIAL skip is not absence: the gate ran, and one of its checks is gone.
+    refusesOn(absentRepo({ pass: 3, fail: 0, skipped: 1, total: 4, exit: 0 }).close(['--allow-skip', 'db=1', '--absent', 'db']),
+      /gates — db: 4 checks in the total, baseline had 5 — a check DISAPPEARED/, new RegExp('fix: ' + CHECK_CMD));
+  });
+
   test('a STALE verdict refuses and names the file that moved', () => {
     const repo = mkRepo();
     repo.verdict();
