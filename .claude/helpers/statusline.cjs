@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Statusline — model · branch · directory · context %.
+ * Statusline — model and effort · branch · directory · context % · 5hr and 7d quota %.
  *
  * ONE LINE OUT, WHATEVER GOES IN. The runtime renders whatever this prints into a
  * fixed-height strip, so two lines corrupt the frame and a throw blanks it. Every
@@ -10,7 +10,9 @@
  *
  * The context percentage is the field worth the wiring. Everything else here is
  * convenience; that one number is the budget the always-on context files are graded
- * against, and a session that cannot see it spends it blind.
+ * against, and a session that cannot see it spends it blind. The two quota figures
+ * are the other thing a subscription seat runs out of: a lead that can see the weekly
+ * window filling plans a smaller round, and one that cannot finds out mid-lane.
  *
  * A FILE, NEVER AN INLINE `node -e`. See the comment on `permissions.deny` in
  * settings.json: a one-liner handed to a shell gets word-split, and `=>` becomes a
@@ -28,12 +30,19 @@ function line(d, branchOf) {
   const cwd = (o.workspace && o.workspace.current_dir) || o.cwd || process.cwd();
   // display_name first, id second, a literal last: a status line that says nothing
   // about the model is worse than one that says the generic word.
-  const model = (o.model && (o.model.display_name || o.model.id)) || 'agent';
+  const e = o.effort;
+  const effort = (e && typeof e === 'object' ? e.level : e) || o.effort_level || '';
+  const model = ((o.model && (o.model.display_name || o.model.id)) || 'agent') + (typeof effort === 'string' && effort ? ' ' + effort : '');
   const branch = (branchOf ? branchOf(cwd) : '') || '';
   const used = o.context_window && o.context_window.used_percentage;
   const pct = typeof used === 'number' && isFinite(used) ? ' · ctx ' + Math.round(used) + '%' : '';
   const dir = path.basename(String(cwd)) || String(cwd);
-  return oneLine([model, branch, dir].map(oneLine).filter(Boolean).join(' · ') + pct) || 'agent';
+  const rl = o.rate_limits && typeof o.rate_limits === 'object' ? o.rate_limits : {};
+  const lim = (k, label) => {
+    const v = rl[k] && rl[k].used_percentage;
+    return typeof v === 'number' && isFinite(v) ? ' · ' + label + ' ' + Math.round(v) + '%' : '';
+  };
+  return oneLine([model, branch, dir].map(oneLine).filter(Boolean).join(' · ') + pct + lim('five_hour', '5hr') + lim('seven_day', '7d')) || 'agent';
 }
 
 /**
@@ -70,6 +79,12 @@ function selfTest() {
   must('a full payload renders every field',
     line({ model: { display_name: 'M' }, cwd: '/w/repo', context_window: { used_percentage: 41.6 } }, () => 'main'),
     'M · main · repo · ctx 42%');
+  must('effort and both quota windows render after the context figure',
+    line({ model: { display_name: 'M' }, effort: { level: 'high' }, cwd: '/w/repo', context_window: { used_percentage: 10 },
+      rate_limits: { five_hour: { used_percentage: 33.4 }, seven_day: { used_percentage: 71.5 } } }, no),
+    'M high · repo · ctx 10% · 5hr 33% · 7d 72%');
+  must('a quota window with no number is omitted',
+    line({ model: { display_name: 'M' }, cwd: '/w/repo', rate_limits: { five_hour: {} } }, no), 'M · repo');
   must('no model still names something', one('no model', { cwd: '/w/repo' }).startsWith('agent · '), true);
   must('the model id is the fallback for a missing display name',
     line({ model: { id: 'm-1' }, cwd: '/w/repo' }, no), 'm-1 · repo');
