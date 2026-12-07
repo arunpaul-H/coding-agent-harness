@@ -776,8 +776,7 @@ function selfTest() {
   process.exit(fails.length ? 1 : 0);
 }
 
-module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, LEDGER_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
-module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, COVERING_KEYS, MIGRATIONS_KEYS, CI_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
+module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, LEDGER_KEYS, COVERING_KEYS, MIGRATIONS_KEYS, CI_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
 
 if (require.main === module) {
   if (process.argv.slice(2).includes('--self-test')) selfTest();
