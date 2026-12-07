@@ -55,6 +55,7 @@
     "scripts/harness/*.js",
     "scripts/harness/guards/*.cjs",
     "scripts/harness/dialects/*.js",
+    "scripts/harness/ledger/*.js",
     "scripts/harness/*.json",
     "!scripts/harness/gates.json",
     "schema/",

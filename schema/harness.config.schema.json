@@ -337,6 +337,30 @@
           "default": false
         }
       }
+    },
+
+    "ledger": {
+      "description": "The agent-call ledger: one hash-chained row per tool call an agent makes (the tool name, a SHA-256 of its input, who, when; never the input), written by the first pre-tool handler of the hook entry. Opt-in. It never denies, never prints and never stops another handler; a gap in the day's seq is the evidence of a call it missed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "_readme": {
+          "description": "Prose about this section, as an array of lines.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "enabled": {
+          "description": "true: record every pre-tool call. false (the default): the handler does nothing at all.",
+          "type": "boolean",
+          "default": false
+        },
+        "dir": {
+          "description": "Where the ledger lives, resolved against the checkout when relative, or null for `<git common dir>/agent-ledger`, which is outside every working tree. The environment variable HARNESS_LEDGER_DIR overrides it. A directory inside the working tree shows up as an untracked stray unless it is ignored.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "default": null
+        }
+      }
     }
   },
 

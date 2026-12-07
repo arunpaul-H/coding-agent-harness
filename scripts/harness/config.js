@@ -128,6 +128,11 @@ const DEFAULTS = {
   // true means it forces one more turn, once per stop, asking for the gate run. Only the
   // boolean true does that: blocking on a suite that takes minutes is a decision, never a typo.
   stop: { block: false },
+  // The agent-call ledger (ledger/ledger.js, through hook.js): one hash-chained row per tool
+  // call. OFF unless a repo turns it on, because a recorder nobody asked for is a file nobody
+  // reads. dir: null means `<git common dir>/agent-ledger`; a string is resolved against the
+  // checkout and may be absolute. HARNESS_LEDGER_DIR overrides both.
+  ledger: { enabled: false, dir: null },
 };
 
 /* The run modes, most to least autonomous: the keys of MODES in mode.js. Spelled here because
@@ -149,8 +154,9 @@ const routingDoc = (cfg) => String(cfg.project.docsRoot).replace(/\\/g, '/').rep
 // its default instead of your setting. `_readme` is a key, not a comment, because
 // JSON has no comments and the explanations have to live somewhere.
 const TOP_LEVEL = ['$schema', '_readme', 'project', 'gates', 'artifacts', 'env',
-  'commitHygiene', 'docs', 'context', 'tools', 'mode', 'worktrees', 'stop'];
+  'commitHygiene', 'docs', 'context', 'tools', 'mode', 'worktrees', 'stop', 'ledger'];
 const STOP_KEYS = ['_readme', 'block'];
+const LEDGER_KEYS = ['_readme', 'enabled', 'dir'];
 const TOOLS_KEYS = ['_readme', 'enabled'];
 const MODE_KEYS = ['_readme', 'default'];
 const WORKTREES_KEYS = ['_readme', 'root', 'branchPrefix', 'carry', 'setup'];
@@ -376,6 +382,18 @@ function validate(cfg) {
     if (typeof cfg.stop.block !== 'boolean') errs.push('stop.block must be true or false (got ' + JSON.stringify(cfg.stop.block) + ')');
   }
 
+  if (!isPlain(cfg.ledger)) errs.push('`ledger` must be an object { enabled, dir } — omit the key and no ledger is kept');
+  else {
+    // Closed like `stop`: `enable: true` would otherwise leave the recorder off while the file
+    // reads as if it were on, and the gap would only show when someone went looking for rows.
+    for (const k of Object.keys(cfg.ledger)) {
+      if (!LEDGER_KEYS.includes(k)) errs.push('ledger: unknown key `' + k + '` (allowed: ' + LEDGER_KEYS.join(', ') + ')');
+    }
+    if (typeof cfg.ledger.enabled !== 'boolean') errs.push('ledger.enabled must be true or false (got ' + JSON.stringify(cfg.ledger.enabled) + ')');
+    const ld = cfg.ledger.dir;
+    if (ld !== null && !isStr(ld)) errs.push('ledger.dir must be a directory path, or null for the git common dir (got ' + JSON.stringify(ld) + ')');
+  }
+
   return errs;
 }
 
@@ -586,6 +604,25 @@ function selfTest() {
     write(Object.assign({}, minimal, { stop: true }));
     ok('a stop section that is not an object is rejected', /`stop` must be an object/.test(String((err() || {}).message)));
 
+    // The ledger section. Absent means no ledger: it is opt-in, and a repo that never heard of
+    // it must load exactly as before.
+    write(minimal);
+    eq('an absent ledger key means off, with no dir', [fresh().ledger.enabled, fresh().ledger.dir], [false, null]);
+    write(Object.assign({}, minimal, { ledger: {} }));
+    eq('an empty ledger section is off too', fresh().ledger.enabled, false);
+    write(Object.assign({}, minimal, { ledger: { enabled: true } }));
+    eq('ledger.enabled true is carried through, the dir still unset', [fresh().ledger.enabled, fresh().ledger.dir], [true, null]);
+    write(Object.assign({}, minimal, { ledger: { enabled: true, dir: 'var/ledger' } }));
+    eq('ledger.dir is carried through', fresh().ledger.dir, 'var/ledger');
+    write(Object.assign({}, minimal, { ledger: { enabled: 'yes' } }));
+    ok('an enabled that is not a boolean is rejected', /ledger\.enabled must be true or false/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ledger: { dir: 7 } }));
+    ok('a dir that is not a string is rejected', /ledger\.dir must be a directory path/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ledger: { enable: true } }));
+    ok('a misspelled ledger sub-key is rejected rather than ignored', /ledger: unknown key `enable`/.test(String((err() || {}).message)));
+    write(Object.assign({}, minimal, { ledger: true }));
+    ok('a ledger section that is not an object is rejected', /`ledger` must be an object/.test(String((err() || {}).message)));
+
     write(Object.assign({ modes: { default: 'hitl' } }, minimal));
     ok('the section misspelled at the top level is rejected too', /unknown top-level key\(s\) `modes`/.test(String((err() || {}).message)));
 
@@ -642,7 +679,7 @@ function selfTest() {
   process.exit(fails.length ? 1 : 0);
 }
 
-module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
+module.exports = { load, ROOT, resolve, fatal, CONFIG_NAME, DEFAULTS, TOP_LEVEL, TOOLS_KEYS, MODE_KEYS, WORKTREES_KEYS, STOP_KEYS, LEDGER_KEYS, RUN_MODES, ROUTING_DOC, routingDoc };
 
 if (require.main === module) {
   if (process.argv.slice(2).includes('--self-test')) selfTest();

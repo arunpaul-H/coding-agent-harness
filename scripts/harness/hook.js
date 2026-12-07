@@ -33,6 +33,11 @@
  *            An OPAQUE call (one whose shape no dialect vouches for) is offered to every handler
  *            whatever its action, because nothing can say which of them it concerns.
  *
+ * THE LEDGER IS THE FIRST PRE-TOOL HANDLER AND NEVER A VERDICT. `agent-ledger` appends one row per
+ * call (scripts/harness/ledger/ledger.js) before any guard looks, so a refused call is a row too.
+ * It always allows and swallows its own failures: a recorder that could deny or crash would turn
+ * its own fault into a refusal of the work it exists to record. Off unless `ledger.enabled`.
+ *
  * ADDING A HANDLER IS ONE EDIT, IN ONE PLACE: the HANDLERS table below. That table is the seam
  * for a later track. `prompt-submit` is wired end to end (flag, parse, run, emit) and carries
  * no handler yet; whoever owns one appends an entry to that event's list and changes nothing
@@ -91,6 +96,7 @@ const envGuard = () => require('./guards/env-guard.cjs');
 const commitHygiene = () => require('./guards/commit-hygiene.cjs');
 const phaseGuard = () => require('./guards/phase-guard.cjs');
 const spawnGuard = () => require('./guards/spawn-guard.cjs');
+const ledger = () => require('./ledger/ledger.js');
 const skillVerify = () => require('./guards/skill-verify.cjs');
 const docsLint = () => require('./guards/docs-lint.cjs');
 const branchSync = () => require('./branch-sync.js');
@@ -117,9 +123,20 @@ function denyLayerOf(ctx) {
 /* ── THE HANDLER TABLE: one ordered list per event. THIS IS THE SEAM. ──────── */
 
 const HANDLERS = {
-  /* The order the three were registered in before this file existed. The first deny ends the
-     run; an ask from an earlier handler does not stop a later one from denying. */
+  /* The guards keep the order they were registered in before this file existed. The first deny
+     ends the run; an ask from an earlier handler does not stop a later one from denying. */
   'pre-tool': [
+    {
+      // THE RECORD COMES FIRST, AND DECIDES NOTHING. It runs before the guards so that a call a
+      // later guard refuses is already in the ledger: a denied attempt is the row most worth
+      // having. It always allows, so it never ends the run, and record() swallows every failure,
+      // because a gather() that threw would be read here as a DENY. Offered every call: no
+      // `actions` list, so a spawn and a tool no dialect knows are rows too. A repo that has not
+      // set `ledger.enabled` pays one config read and writes nothing.
+      name: 'agent-ledger',
+      gather: (event, ctx) => { try { return ledger().record(event, ctx); } catch { return { recorded: false }; } },
+      decide: () => ALLOW,
+    },
     {
       name: 'env-guard',
       actions: ['shell', 'read', 'search', 'write'],
@@ -729,8 +746,8 @@ function selfTest() {
 
   /* THE REAL TABLE. Order is the property: it is the order the guards were registered in. */
   eq('the table has one list per event and no other key', Object.keys(HANDLERS).sort(), EVENTS.slice().sort());
-  eq('pre-tool handlers, in order', HANDLERS['pre-tool'].map((x) => x.name), ['env-guard', 'commit-hygiene', 'phase-guard', 'spawn-guard']);
-  eq('...and what each is offered', HANDLERS['pre-tool'].map((x) => x.actions.join('+')), ['shell+read+search+write', 'shell', 'shell+write', 'spawn']);
+  eq('pre-tool handlers, in order: the ledger records before any guard can refuse', HANDLERS['pre-tool'].map((x) => x.name), ['agent-ledger', 'env-guard', 'commit-hygiene', 'phase-guard', 'spawn-guard']);
+  eq('...and what each is offered (the ledger lists no actions, so it is offered every call)', HANDLERS['pre-tool'].map((x) => (x.actions ? x.actions.join('+') : '*')), ['*', 'shell+read+search+write', 'shell', 'shell+write', 'spawn']);
   eq('session-start reporters, in order', HANDLERS['session-start'].map((x) => x.name), ['skill-verify', 'env-guard', 'docs-lint', 'branch-sync', 'worktree']);
   eq('prompt-submit is a list, ready for a handler', HANDLERS['prompt-submit'], []);
   eq('stop handlers, in order', HANDLERS.stop.map((x) => x.name), ['gate-staleness']);
@@ -746,6 +763,34 @@ function selfTest() {
   eq('a shell call that is not a git write and moves nothing is allowed', gate({ action: 'shell', command: 'npm test', input: { command: 'npm test' } }), { deny: false, reason: '' });
   const blindCall = gate({ action: 'other', opaque: true, tool: 'srv.q', input: { query: 'select 1' } });
   eq('an opaque call nothing can read is an ask, not an allow', [blindCall.deny, blindCall.ask], [false, true]);
+
+  /* THE LEDGER, through the real table: it records a call a later guard refuses, and it cannot
+     itself refuse, whatever its disk does. The directory comes from the environment variable the
+     handler honours first, so nothing here touches a real ledger. */
+  {
+    const os = require('node:os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hook-ledger-'));
+    const keep = process.env.HARNESS_LEDGER_DIR;
+    const on = { cfg: () => ({ ledger: { enabled: true, dir: null } }), today: '2026-01-01', root: tmp };
+    const off = { cfg: () => ({ ledger: { enabled: false, dir: null } }), today: '2026-01-01', root: tmp };
+    const rows = (d) => { try { return fs.readdirSync(d).filter((x) => x.endsWith('.jsonl')).map((x) => fs.readFileSync(path.join(d, x), 'utf8').split('\n').filter(Boolean).length).reduce((a, b) => a + b, 0); } catch { return 0; } };
+    const secret = { event: 'pre-tool', action: 'read', command: null, path: null, content: null, old: null, tool: 'Read', input: { file_path: guarded }, opaque: false };
+    try {
+      process.env.HARNESS_LEDGER_DIR = path.join(tmp, 'ok');
+      eq('ledger: a call a LATER guard denies is still a row, and the deny stands', [runGate(HANDLERS['pre-tool'], secret, on).deny, rows(path.join(tmp, 'ok'))], [true, 1]);
+      eq('ledger: an allowed call is a row and an allow', [runGate(HANDLERS['pre-tool'], Object.assign({}, secret, { input: { file_path: 'README.md' } }), on).deny, rows(path.join(tmp, 'ok'))], [false, 2]);
+      eq('ledger: the row never holds the input', fs.readFileSync(path.join(tmp, 'ok', fs.readdirSync(path.join(tmp, 'ok')).find((x) => x.endsWith('.jsonl'))), 'utf8').includes('README'), false);
+      eq('ledger: off (the default) writes nothing', [runGate(HANDLERS['pre-tool'], secret, off).deny, rows(path.join(tmp, 'ok'))], [true, 2]);
+      fs.writeFileSync(path.join(tmp, 'a-file'), 'x');
+      process.env.HARNESS_LEDGER_DIR = path.join(tmp, 'a-file', 'sub');
+      eq('ledger: a disk that cannot be written is silence, never a deny',
+        runGate(HANDLERS['pre-tool'], Object.assign({}, secret, { input: { file_path: 'README.md' } }), on), { deny: false, reason: '' });
+      eq('ledger: its handler is offered every action', HANDLERS['pre-tool'][0].actions, undefined);
+    } finally {
+      if (keep === undefined) delete process.env.HARNESS_LEDGER_DIR; else process.env.HARNESS_LEDGER_DIR = keep;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 
   /* THE SPAWN GUARD, through the real table. Which agents are registered is a literal here:
      the directory walk is the guard's own self-test, on a throwaway tree. */
