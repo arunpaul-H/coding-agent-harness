@@ -166,6 +166,26 @@ describe('config.js — a bad config is a two-line stop, and it names what is wr
     }
   });
 
+  test('the read_when cap and the index size ceiling default, validate like a cap, and are not read as caps', () => {
+    withFixture(MINIMAL, null, (dir, script) => {
+      const docs = JSON.parse(printConfig(dir, script).stdout).docs;
+      assert.strictEqual(docs.readWhenMaxChars, 240);
+      assert.strictEqual(docs.indexMaxBytes, 40000);
+      assert.ok(!('readWhenMaxChars' in docs.caps) && !('indexMaxBytes' in docs.caps), 'a limit in characters or bytes leaked into the line caps');
+    });
+    for (const [key, bad] of [['readWhenMaxChars', 0], ['readWhenMaxChars', 1.5], ['readWhenMaxChars', '240'], ['indexMaxBytes', -1], ['indexMaxBytes', 0.5]]) {
+      withFixture(Object.assign({}, MINIMAL, { docs: { [key]: bad } }), null, (dir, script) => {
+        const r = printConfig(dir, script);
+        assert.strictEqual(r.status, 1, 'docs.' + key + ' of ' + JSON.stringify(bad) + ' was accepted');
+        assert.match(r.stderr, new RegExp('docs\\.' + key + ' must be a positive integer'));
+      });
+    }
+    withFixture(Object.assign({}, MINIMAL, { docs: { readWhenMaxChars: 80, indexMaxBytes: 9000 } }), null, (dir, script) => {
+      const docs = JSON.parse(printConfig(dir, script).stdout).docs;
+      assert.deepStrictEqual([docs.readWhenMaxChars, docs.indexMaxBytes, docs.caps.default], [80, 9000, 150]);
+    });
+  });
+
   test('a stated source branch must be one name git can be handed; unset, it stays unset', () => {
     // The one optional key with no default. branch-sync.js reads it through a SOFT load and
     // treats an unusable value as "not set", so before this was validated a two-word value fell
