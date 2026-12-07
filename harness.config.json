@@ -85,6 +85,15 @@
       "adapter": "node-test"
     },
     {
+      "_readme": [
+        "THE TEMPORARY TESTS. A skipped or time-boxed test carries `@expires YYYY-MM-DD <why>`; an",
+        "expired marker, a malformed one or an undated unconditional skip is red. Three fixed",
+        "checks, so deleting an expired test never shrinks the total. See docs/methods/22."
+      ],
+      "name": "test-expiry",
+      "command": "node scripts/harness/test-expiry.js"
+    },
+    {
       "name": "docs",
       "command": "node scripts/harness/guards/docs-lint.cjs"
     },

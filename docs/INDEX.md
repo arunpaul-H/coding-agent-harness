@@ -38,7 +38,7 @@
 
 | id | verify | last verified |
 |---|---|---|
-| [methods](methods/README.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-10-05 |
+| [methods](methods/README.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-12-07 |
 | [branches](reference/branches/README.md) | `node scripts/harness/branch-sync.js --self-test && node scripts/harness/branch-sync.js` | 2026-10-05 |
 | [branches-workspaces](reference/branches/workspaces.md) | `node scripts/harness/worktree.js --self-test` | 2026-10-08 |
 | [doc-standard](reference/DOC-STANDARD.md) | `node scripts/harness/guards/docs-lint.cjs && node scripts/harness/docs-index.js --check` | 2026-10-05 |
